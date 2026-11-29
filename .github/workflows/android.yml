@@ -50,25 +50,51 @@ jobs:
             echo "::warning::No google-services.json, so this APK can't receive push notifications. See the Android app part of the README."
           fi
 
+      # Signing key, so each new APK installs over the last one. Two ways:
+      #  1. ANDROID_KEYSTORE_BASE64 + ANDROID_KEYSTORE_PASSWORD (+ ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD) secrets.
+      #  2. Only the ANDROID_KEYSTORE_PASSWORD secret: the key lives in the repo as android/release.jks.enc,
+      #     locked with that password (AES-256, PBKDF2 600,000 rounds). If the file isn't there yet, a manual
+      #     run on main makes a new key, locks it and commits it. Alias ecusage; key password = the same.
       - name: Set up release signing key
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PW: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
-            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
-            echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
-            echo "VARIANT=release" >> "$GITHUB_ENV"
-          else
+          KS="$RUNNER_TEMP/release.jks"
+          debug() {
             echo "VARIANT=debug" >> "$GITHUB_ENV"
-            echo "::warning::No signing key secrets, so this is a debug build. Each debug build has a different key: uninstall the old app before installing a new one. See the Android app part of the README."
+            echo "::warning::$1 So this is a debug build. Each debug build has a different key: uninstall the old app before installing a new one. See the Android app part of the README."
+          }
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KS"
+          elif [ -z "$PW" ]; then
+            debug "No signing key secrets."; exit 0
+          elif [ -f android/release.jks.enc ]; then
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in android/release.jks.enc -out "$KS" -pass env:PW \
+              || { echo "::error::Could not unlock android/release.jks.enc. The ANDROID_KEYSTORE_PASSWORD secret doesn't match the one it was locked with."; exit 1; }
+          elif [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+            if [ "${#PW}" -lt 16 ]; then echo "::error::ANDROID_KEYSTORE_PASSWORD must be at least 16 characters: the locked key is stored in this public repo."; exit 1; fi
+            keytool -genkeypair -keystore "$KS" -storetype PKCS12 -alias ecusage -keyalg EC -groupname secp256r1 -validity 10000 \
+              -storepass "$PW" -keypass "$PW" -dname "CN=EC Usage"
+            openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -in "$KS" -out android/release.jks.enc -pass env:PW
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add android/release.jks.enc
+            git commit -m "Add the locked Android signing key (made by the build)"
+            git push origin HEAD:main
+            echo "::notice::Made a new signing key and saved it, locked, as android/release.jks.enc."
+          else
+            debug "The signing key hasn't been made yet (a manual run on main makes it)."; exit 0
           fi
+          echo "ANDROID_KEYSTORE_FILE=$KS" >> "$GITHUB_ENV"
+          echo "VARIANT=release" >> "$GITHUB_ENV"
 
       - name: Build APK
         working-directory: android
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || 'ecusage' }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           chmod +x gradlew
           TASK=assemble$(echo "${VARIANT:0:1}" | tr a-z A-Z)${VARIANT:1}
