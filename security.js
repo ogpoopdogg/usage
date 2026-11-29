@@ -1,7 +1,8 @@
 // E&C usage page – Security section.
 // Reads security_log, which the audit functions (functions/index.js) write: sign-in activity,
 // accounts, database changes and alerts. The database rules let only the admin read it. This page
-// writes acks/{alertId} (an alert marked as seen), notify (which alerts send a phone notification),
+// writes acks/{alertId} (an alert marked as seen), notify (which alerts send a phone notification,
+// and which kinds are hidden from the alert list: types.hide_<type>, see functions/alert-types.js),
 // push_test (the test button) and, in the Android app, push_tokens (index.html, setupPush).
 // Uses $, esc, fmt, tile, rankList, columnChart, db, TS, ecPush and ADMIN_EMAIL from index.html,
 // and EC_ALERT_TYPES from functions/alert-types.js.
@@ -45,6 +46,8 @@
     const FIRST = () => ({ alerts: FIRST_SHOW, events: FIRST_SHOW, changes: FIRST_SHOW });
     let shown = FIRST();
     let started = false;
+    let askHide = null;            // the alert whose "are you sure?" box is open (serious kinds)
+    let justHid = null;            // the kind just hidden, for the Undo line
     let timer = null;
     const charts = {};
 
@@ -194,7 +197,7 @@
     function renderTiles() {
         const e = data.events;
         const n = t => e.filter(x => x.type === t).length;
-        const open = data.alerts.filter(a => !data.acks[a.id]);
+        const open = visibleAlerts().filter(a => !data.acks[a.id]);
         const openHigh = open.filter(a => a.level === 'high').length;
         const deletes = data.changes.filter(c => c.action === 'deleted').length;
         $('sec-tab-count').textContent = open.length > 999 ? '999+' : String(open.length);
@@ -212,22 +215,66 @@
                 : '');
     }
 
+    // Alerts of kinds that aren't hidden. Hidden kinds are still saved; they just don't show.
+    function visibleAlerts() { return data.alerts.filter(a => !AT.isHidden(a, data.notify)); }
+
     function renderAlerts() {
         const showSeen = $('sec-show-seen').checked;
-        const rows = data.alerts.filter(a => showSeen || !data.acks[a.id]);
-        $('sec-ack-all').disabled = !data.alerts.some(a => !data.acks[a.id]);
+        const visible = visibleAlerts();
+        const rows = visible.filter(a => showSeen || !data.acks[a.id]);
+        $('sec-ack-all').disabled = !visible.some(a => !data.acks[a.id]);
+        $('sec-hidden-note').innerHTML = hiddenNote();
         if (!rows.length) {
-            $('sec-alerts').innerHTML = '<div class="empty">' + (data.alerts.length ? 'Every alert has been marked as seen.' : 'No alerts in the last 30 days.') + '</div>';
+            $('sec-alerts').innerHTML = '<div class="empty">' + (visible.length ? 'Every alert has been marked as seen.' : data.alerts.length ? 'No alerts to show. The ones from the last 30 days are all of hidden kinds.' : 'No alerts in the last 30 days.') + '</div>';
             return;
         }
         const tone = { high: 'bad', medium: 'warn', low: 'info' };
-        $('sec-alerts').innerHTML = rows.slice(0, shown.alerts).map(a =>
-            '<div class="alert' + (data.acks[a.id] ? ' seen' : '') + '">' +
-                '<div class="alert-body">' + pill(a.level || 'low', tone[a.level] || 'info') + '<strong>' + esc(a.title) + '</strong><span>' + esc(a.detail) + '</span>' +
-                '<small>' + esc(whenOf(a)) + ' · ' + esc(AT.TYPES[AT.typeOf(a)].label) + (AT.wantsPush(a, data.notify) ? '' : ' · no notification') + '</small></div>' +
-                (data.acks[a.id] ? '<span class="seen-mark">Seen</span>'
-                    : '<button class="btn-ghost small" type="button" data-ack="' + esc(a.id) + '">Seen</button>') +
-            '</div>').join('') + more('alerts', rows.length);
+        $('sec-alerts').innerHTML = rows.slice(0, shown.alerts).map(a => {
+            const t = AT.typeOf(a), label = AT.TYPES[t].label;
+            return '<div class="alert' + (data.acks[a.id] ? ' seen' : '') + '">' +
+                '<div class="alert-top">' +
+                    '<div class="alert-body">' + pill(a.level || 'low', tone[a.level] || 'info') + '<strong>' + esc(a.title) + '</strong><span>' + esc(a.detail) + '</span>' +
+                    '<small>' + esc(whenOf(a)) + ' · ' + esc(label) + (AT.wantsPush(a, data.notify) ? '' : ' · no notification') + '</small></div>' +
+                    (data.acks[a.id] ? '<span class="seen-mark">Seen</span>'
+                        : '<button class="btn-ghost small" type="button" data-ack="' + esc(a.id) + '">Seen</button>') +
+                '</div>' + kindRow(a, t, label) +
+            '</div>';
+        }).join('') + more('alerts', rows.length);
+    }
+
+    // The switch at the bottom of each alert: turning it off hides every alert of that kind.
+    function kindRow(a, t, label) {
+        if (!AT.canHide(t)) return '<div class="kind-row"><span class="kind-txt">Always shown: this is the alarm for alert settings being changed.</span></div>';
+        if (askHide === a.id) {
+            return '<div class="kind-ask" role="alert"><p><strong>Hide every “' + esc(label) + '” alert?</strong> This is a serious kind of alert. ' +
+                'They won’t show here or on your phone. The watcher keeps running and saving them, and you can show them again any time from <em>Alerts</em> at the top.</p>' +
+                '<div class="kind-ask-btns"><button class="btn-ghost small danger" type="button" data-hide-yes="' + esc(t) + '">Yes, hide them</button>' +
+                '<button class="btn-ghost small" type="button" data-hide-no>Keep showing</button></div></div>';
+        }
+        return '<label class="kind-row"><span class="kind-txt">Show “' + esc(label) + '” alerts</span>' +
+            '<input type="checkbox" class="switch sm" role="switch" checked data-hide-type="' + esc(t) + '" data-alert="' + esc(a.id) + '"></label>';
+    }
+
+    // The line above the list: Undo right after hiding, otherwise how many kinds are hidden.
+    function hiddenNote() {
+        const kinds = AT.hiddenTypes(data.notify);
+        if (!kinds.length) return '';
+        const n = data.alerts.filter(a => AT.isHidden(a, data.notify)).length;
+        const count = n ? ' (' + fmt(n) + (n === 1 ? ' alert' : ' alerts') + ' in the last 30 days)' : '';
+        if (justHid && kinds.includes(justHid)) {
+            return '<div class="hidden-note">Hid “' + esc(AT.TYPES[justHid].label) + '” alerts' + count + '. ' +
+                '<button class="btn-ghost small" type="button" data-unhide="' + esc(justHid) + '">Undo</button></div>';
+        }
+        return '<div class="hidden-note">' + kinds.length + (kinds.length === 1 ? ' kind of alert is' : ' kinds of alert are') + ' hidden' + count + '. ' +
+            '<button class="btn-ghost small" type="button" data-see-hidden>See hidden</button></div>';
+    }
+
+    function setHidden(t, hide) {
+        const s = settings();
+        if (hide) s.types[AT.HIDE + t] = true; else delete s.types[AT.HIDE + t];
+        justHid = hide ? t : null;
+        askHide = null;
+        saveSettings(s, true);
     }
 
     function ack(ids) {
@@ -468,13 +515,16 @@
     function settings() {
         const n = data.notify || {};
         const types = {};
-        Object.keys(AT.TYPES).forEach(t => { types[t] = AT.wantsPush({ type: t }, { on: true, types: n.types }); });
+        Object.keys(AT.TYPES).forEach(t => { types[t] = AT.notifyTick(t, n); });
+        AT.hiddenTypes(n).forEach(t => { types[AT.HIDE + t] = true; });  // kinds hidden from the alert list
         return { on: n.on !== false, types };
     }
     function renderSummary() {
         const s = settings();
-        const on = Object.values(s.types).filter(Boolean).length;
-        $('sec-alert-summary').textContent = s.on ? on + ' of ' + Object.keys(s.types).length + ' on' : 'notifications off';
+        const kinds = Object.keys(AT.TYPES);
+        const on = kinds.filter(t => s.types[t] && !AT.isHidden(t, s)).length;
+        const hid = AT.hiddenTypes(s).length;
+        $('sec-alert-summary').textContent = (s.on ? on + ' of ' + kinds.length + ' on' : 'notifications off') + (hid ? ' · ' + hid + ' hidden' : '');
     }
     function phoneText() {
         const phones = Object.values(data.phones || {});
@@ -498,21 +548,31 @@
         $('notify-phones').classList.toggle('bad', ph.bad);
         $('notify-test').disabled = !Object.keys(data.phones || {}).length;
         const tone = { high: 'bad', medium: 'warn', low: 'info' };
+        const hidden = AT.hiddenTypes(s);
+        $('hidden-kinds').innerHTML = hidden.length
+            ? hidden.map(t => {
+                const T = AT.TYPES[t];
+                return '<div class="check-row"><span class="txt">' + esc(T.label) + '<small>' + esc(AT.GROUPS[T.group]) + '</small></span>' + pill(T.level, tone[T.level]) +
+                    '<button class="btn-ghost small" type="button" data-unhide="' + esc(t) + '">Show again</button></div>';
+            }).join('')
+            : '<p class="phones">Nothing is hidden. To hide a kind of alert, turn off the “Show … alerts” switch inside one of those alerts in the list.</p>';
         $('notify-types').innerHTML = Object.keys(AT.GROUPS).map(g =>
             '<fieldset><legend>' + esc(AT.GROUPS[g]) + '</legend>' +
             Object.keys(AT.TYPES).filter(t => AT.TYPES[t].group === g).map(t => {
-                const T = AT.TYPES[t];
-                return '<label class="check-row"><input type="checkbox" data-type="' + esc(t) + '"' + (s.types[t] ? ' checked' : '') + (s.on ? '' : ' disabled') + '>' +
-                    '<span class="txt">' + esc(T.label) + (T.help ? '<small>' + esc(T.help) + '</small>' : '') + '</span>' +
+                const T = AT.TYPES[t], hid = hidden.includes(t);
+                return '<label class="check-row' + (hid ? ' is-hidden' : '') + '"><input type="checkbox" data-type="' + esc(t) + '"' + (s.types[t] && !hid ? ' checked' : '') + (s.on && !hid ? '' : ' disabled') + '>' +
+                    '<span class="txt">' + esc(T.label) + (hid ? '<small>Hidden, so no notification. Show it again under Hidden alerts above.</small>' : T.help ? '<small>' + esc(T.help) + '</small>' : '') + '</span>' +
                     pill(T.level, tone[T.level]) + '</label>';
             }).join('') + '</fieldset>').join('');
         renderSummary();
     }
-    function saveSettings(next) {
+    // fromList: saved from the switch inside an alert, so errors show above the Security tab, not in the sheet.
+    function saveSettings(next, fromList) {
         const was = data.notify;
         data.notify = next;
         renderSettings();
         renderAlerts();
+        renderTiles();
         $('notify-saved').classList.remove('error');
         $('notify-saved').textContent = 'Saving…';
         db.ref(LOG + '/notify').set(next).then(() => {
@@ -520,12 +580,16 @@
         }).catch(err => {
             console.error(err);
             data.notify = was;
+            justHid = null;
             renderSettings();
             renderAlerts();
-            $('notify-saved').classList.add('error');
-            $('notify-saved').textContent = err && err.code === 'PERMISSION_DENIED'
+            renderTiles();
+            const text = err && err.code === 'PERMISSION_DENIED'
                 ? 'The database refused the change. The security_log rules need the notify part (see security_log.rules.json).'
                 : 'Could not save: ' + (err && err.message ? err.message : err);
+            $('notify-saved').classList.add('error');
+            $('notify-saved').textContent = text;
+            if (fromList) status(text, true);
         });
     }
     async function openSettings() {
@@ -573,9 +637,11 @@
             Object.keys(AT.TYPES).forEach(t => {
                 types[t] = p === 'all' ? true : p === 'none' ? false : p === 'high' ? AT.TYPES[t].level === 'high' : AT.TYPES[t].on;
             });
+            AT.hiddenTypes(data.notify).forEach(t => { types[AT.HIDE + t] = true; });  // presets don't change what's hidden
             saveSettings({ on: true, types });
         });
         $('notify-test').addEventListener('click', sendTest);
+        $('hidden-kinds').addEventListener('click', e => { const b = e.target.closest('[data-unhide]'); if (b) setHidden(b.dataset.unhide, false); });
     }
 
     // ===== CONTROLS =====
@@ -588,8 +654,24 @@
         });
         $('sec-refresh').addEventListener('click', () => load());
         $('sec-show-seen').addEventListener('change', () => { shown.alerts = FIRST_SHOW; renderAlerts(); });
-        $('sec-ack-all').addEventListener('click', () => ack(data.alerts.filter(a => !data.acks[a.id]).map(a => a.id)));
-        $('sec-alerts').addEventListener('click', e => { const b = e.target.closest('[data-ack]'); if (b) ack([b.dataset.ack]); });
+        $('sec-ack-all').addEventListener('click', () => ack(visibleAlerts().filter(a => !data.acks[a.id]).map(a => a.id)));
+        $('sec-alerts').addEventListener('click', e => {
+            const b = e.target.closest('[data-ack], [data-hide-yes], [data-hide-no]'); if (!b) return;
+            if (b.dataset.ack) ack([b.dataset.ack]);
+            else if (b.dataset.hideYes) setHidden(b.dataset.hideYes, true);
+            else { askHide = null; renderAlerts(); }
+        });
+        $('sec-alerts').addEventListener('change', e => {
+            const box = e.target.closest('[data-hide-type]'); if (!box || box.checked) return;
+            const t = box.dataset.hideType;
+            if (AT.askBeforeHiding(t)) { askHide = box.dataset.alert; renderAlerts(); }
+            else setHidden(t, true);
+        });
+        $('sec-hidden-note').addEventListener('click', e => {
+            const b = e.target.closest('[data-unhide], [data-see-hidden]'); if (!b) return;
+            if (b.dataset.unhide) setHidden(b.dataset.unhide, false);
+            else openSettings().then(() => { const h = $('hidden-kinds-head'); if (h) h.scrollIntoView({ block: 'start' }); });
+        });
         ['sec-ev-type', 'sec-ev-app'].forEach(id => $(id).addEventListener('change', () => { shown.events = FIRST_SHOW; renderEvents(); }));
         $('sec-ev-q').addEventListener('input', () => { shown.events = FIRST_SHOW; renderEvents(); });
         ['sec-ch-area', 'sec-ch-action', 'sec-ch-by'].forEach(id => $(id).addEventListener('change', () => { shown.changes = FIRST_SHOW; renderChanges(); }));
@@ -623,6 +705,7 @@
         reset() {
             clearInterval(timer); timer = null;
             data = EMPTY();
+            askHide = null; justHid = null;
             if ($('alert-sheet').open) $('alert-sheet').close();
         }
     };

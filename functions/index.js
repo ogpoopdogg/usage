@@ -876,18 +876,13 @@ exports.auditSignInLog = onMessagePublished({ topic: SIGNIN_TOPIC, region: REGIO
   await tally('auditSignInLog', at);
 });
 
-// Phone notifications turned off, or a kind unticked: always tell the phones, whatever the new
+// Phone notifications turned off, a kind unticked, or a kind hidden from the alert list: always tell the phones, whatever the new
 // settings say, so someone in the admin's account can't quietly mute the alarms.
 exports.auditNotifyChange = onValueWritten({ ref: '/' + LOG + '/notify', region: REGION, memory: MEMORY, maxInstances: 2 }, async (event) => {
   const before = event.data.before.val() || {};
   const after = event.data.after.val() || {};
   const at = Date.now();
-  const off = [];
-  if (before.on !== false && after.on === false) off.push('all phone notifications');
-  for (const [t, v] of Object.entries(after.types || {})) {
-    const was = before.types && typeof before.types[t] === 'boolean' ? before.types[t] : (AT.TYPES[t] ? AT.TYPES[t].on : true);
-    if (was && v === false) off.push(AT.TYPES[t] ? AT.TYPES[t].label : t);
-  }
+  const off = AT.turnedOff(before, after);
   if (!event.data.after.exists()) off.push('all alert settings (deleted)');
   const who = event.authType === 'app_user' && event.authId ? (await personOf(event.authId)).email || event.authId : (event.authType === 'admin' ? 'Server code or the console' : event.authType || 'unknown');
   await log('changes').push({ at, area: 'Alert settings', watch: 'notify', path: LOG + '/notify', action: L.actionOf(event.data.before.val(), event.data.after.val()),

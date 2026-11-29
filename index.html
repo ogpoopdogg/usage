@@ -175,8 +175,25 @@
         .pill.ok { color: var(--ok); } .pill.bad { color: var(--err); } .pill.warn { color: var(--warn); }
         .pill.info { color: var(--info); } .pill.muted { color: var(--muted); }
         .tag { font-size: 11px; color: var(--crown); border: 1px solid var(--crown); border-radius: 4px; padding: 0 4px; white-space: nowrap; }
-        .alert { display: flex; gap: 10px; align-items: flex-start; padding: 12px; border: 1px solid var(--line); border-radius: 10px; margin-bottom: 8px; background: var(--card2); }
-        .alert.seen { opacity: .55; }
+        .alert { padding: 12px; border: 1px solid var(--line); border-radius: 10px; margin-bottom: 8px; background: var(--card2); }
+        .alert-top { display: flex; gap: 10px; align-items: flex-start; }
+        .alert.seen .alert-top { opacity: .55; }
+        /* The "Show … alerts" switch at the bottom of each alert (hides that whole kind) */
+        .kind-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); cursor: pointer; }
+        .kind-txt { color: var(--muted); font-size: 13px; min-width: 0; }
+        input.switch.sm { width: 44px; height: 26px; border-radius: 13px; }
+        input.switch.sm::after { width: 20px; height: 20px; }
+        input.switch.sm:checked::after { transform: translateX(18px); }
+        .kind-ask { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--err); border-radius: 10px; font-size: 14px; }
+        .kind-ask p { margin: 0 0 10px; }
+        .kind-ask-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+        .btn-ghost.danger { color: var(--err); border-color: var(--err); }
+        .hidden-note { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; color: var(--muted); font-size: 13px; margin-bottom: 10px; }
+        .sheet-h { font-family: var(--font-display); font-size: 18px; margin: 18px 0 4px; }
+        .sheet-h:first-child { margin-top: 0; }
+        #hidden-kinds-head { scroll-margin-top: calc(80px + env(safe-area-inset-top, 0px)); }
+        .check-row.is-hidden { opacity: .6; }
+        #hidden-kinds .check-row { cursor: default; }
         .alert-body { flex: 1; min-width: 0; }
         .alert-body strong, .alert-body span, .alert-body small { display: block; }
         .alert-body strong { margin: 4px 0 2px; }
@@ -397,6 +414,7 @@
                 <label><input type="checkbox" id="sec-show-seen"> Show seen</label>
                 <button class="btn-ghost small" id="sec-ack-all" type="button">Mark all as seen</button>
             </div>
+            <div id="sec-hidden-note"></div>
             <div id="sec-alerts"></div>
         </section>
 
@@ -527,6 +545,10 @@
         <button class="btn-ghost" type="button" id="alert-sheet-close">Done</button>
     </div>
     <div class="sheet-body">
+        <h3 class="sheet-h" id="hidden-kinds-head">Hidden alerts</h3>
+        <p class="sub">Kinds of alert you hid with the switch inside an alert. They don't show in the list or send a notification, but they are still watched and saved, so showing one again brings its alerts back.</p>
+        <div id="hidden-kinds"></div>
+        <h3 class="sheet-h">Phone notifications</h3>
         <p class="sub">Tick the alerts you want on your phone. Unticked alerts still show in the Security tab, they just don't send a notification.</p>
         <label class="switch-row">
             <span>Phone notifications<small id="notify-on-text"></small></span>
@@ -753,10 +775,13 @@
         for (let i = 0; i < 8; i++) { start = chars.charAt(t % 64) + start; t = Math.floor(t / 64); }
         Promise.all([
             db.ref('security_log/alerts').orderByKey().startAt(start).limitToLast(1000).once('value'),
-            db.ref('security_log/acks').once('value')
-        ]).then(([alerts, acks]) => {
+            db.ref('security_log/acks').once('value'),
+            db.ref('security_log/notify').once('value')
+        ]).then(([alerts, acks, notify]) => {
             const seen = acks.val() || {};
-            const open = Object.keys(alerts.val() || {}).filter(id => !seen[id]).length;
+            const all = alerts.val() || {};
+            // Kinds hidden with the switch inside an alert don't count
+            const open = Object.keys(all).filter(id => !seen[id] && !EC_ALERT_TYPES.isHidden(all[id], notify.val())).length;
             $('sec-tab-count').textContent = open > 999 ? '999+' : String(open);
             $('sec-tab-count').hidden = !open;
         }).catch(() => { $('sec-tab-count').hidden = true; });

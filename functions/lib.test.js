@@ -289,3 +289,28 @@ test('the change log keeps everyday areas 14 days, the time clock and Request Pi
   const pickup = ['requests', 'companies', 'joinCodes', 'users'];
   for (const w of L.WATCHES) assert.equal(!!w.keepForever, w.name.startsWith('tc') || pickup.includes(w.name), w.name);
 });
+
+test('hiding a kind of alert: left out of the list and notifications, saved under types, can be shown again', () => {
+  const T = require('./alert-types');
+  const notify = { on: true, types: { large_delete: true, hide_large_delete: true, hide_alerts_muted: true, hide_new_device: false } };
+  assert.equal(T.isHidden({ type: 'large_delete' }, notify), true);
+  assert.equal(T.isHidden('large_delete', notify), true);
+  assert.equal(T.wantsPush({ type: 'large_delete' }, notify), false);
+  assert.equal(T.notifyTick('large_delete', notify), true);            // the phone tick is kept for when it's shown again
+  assert.equal(T.isHidden({ type: 'alerts_muted' }, notify), false);   // the settings alarm can never be hidden
+  assert.equal(T.canHide('alerts_muted'), false);
+  assert.equal(T.canHide({ type: 'injection' }), true);
+  assert.equal(T.isHidden('new_device', notify), false);
+  assert.equal(T.isHidden({ type: 'nope' }, notify), false);           // unknown kinds count as "other"
+  assert.equal(T.isHidden({ type: 'nope' }, { types: { hide_other: true } }), true);
+  assert.equal(T.isHidden('large_delete', null), false);
+  assert.deepEqual(T.hiddenTypes(notify), ['large_delete']);
+  // Every hide key fits the rule for types: [a-z_]{1,40}
+  for (const t of Object.keys(T.TYPES)) assert.match(T.HIDE + t, /^[a-z_]{1,40}$/);
+
+  // The "Security alerts turned off" alarm names hidden kinds, once, and not when shown again
+  assert.deepEqual(T.turnedOff({ on: true, types: {} }, { on: true, types: { hide_injection: true } }), ['Code hidden in saved data (hidden from the alert list)']);
+  assert.deepEqual(T.turnedOff({ on: true, types: { hide_injection: true } }, { on: true, types: { hide_injection: true } }), []);
+  assert.deepEqual(T.turnedOff({ on: true, types: { hide_injection: true } }, { on: true, types: {} }), []);
+  assert.deepEqual(T.turnedOff({ on: true }, { on: false, types: { large_delete: false } }), ['all phone notifications', 'Large delete']);
+});
