@@ -195,6 +195,7 @@
         .tile span { display: block; color: var(--muted); font-size: 13px; }
         .tile.bad { border-color: rgba(255, 107, 91, .55); } .tile.bad strong { color: var(--err); }
         .tile.warn strong { color: var(--warn); }
+        .tile.tap { cursor: pointer; } .tile.tap:active { background: var(--card2); }
 
         /* Charts */
         .chart-box { position: relative; width: 100%; height: 200px; }
@@ -872,6 +873,8 @@
         if (push) history.pushState(null, '', url); else history.replaceState(null, '', url);
         pushedSection = !!(push && section);
         showPlace(view, section);
+        // Opening Alerts with a tap shows everything not seen yet: every folder with an unseen alert opens
+        if (push && view === 'security' && section === 'alerts') ecSecurity.openUnseen();
     }
     window.addEventListener('popstate', () => { const p = placeFromHash(); pushedSection = false; showPlace(p.view, p.section); });
     document.querySelector('.tabs').addEventListener('click', e => {
@@ -879,9 +882,12 @@
         // Tapping the tab you are on goes back to its home tiles
         showView(b.dataset.view, null, false);
     });
+    document.addEventListener('keydown', e => {
+        if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[data-open][role="button"]')) { e.preventDefault(); e.target.click(); }
+    });
     document.addEventListener('click', e => {
         const open = e.target.closest('[data-open]');
-        if (open) { showView(place.view, open.dataset.open, true); return; }
+        if (open) { showView(open.closest('#view-security') ? 'security' : place.view, open.dataset.open, true); return; }
         if (e.target.closest('[data-back]')) {
             if (pushedSection) history.back(); else showView(place.view, null, false);
         }
