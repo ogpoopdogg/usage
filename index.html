@@ -142,6 +142,30 @@
         .grid-md { display: grid; gap: 0 12px; }
         @media (min-width: 760px) { .grid-md { grid-template-columns: 1fr 1fr; } }
 
+        /* Buttons that narrow a list (counts inside); the row slides sideways when it doesn't fit */
+        .chips { display: flex; gap: 8px; overflow-x: auto; margin: 0 -16px 10px; padding: 2px 16px 4px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+        .chips::-webkit-scrollbar { display: none; }
+        .chips:empty { display: none; }
+        .chip {
+            flex: none; display: flex; align-items: center; gap: 6px; padding: 7px 13px; border-radius: 20px; border: 1px solid var(--line);
+            background: var(--card2); color: var(--text); font-weight: 600; font-size: 14px; min-height: 38px; white-space: nowrap; cursor: pointer;
+        }
+        .chip b { font-weight: 600; font-size: 12px; color: var(--muted); background: var(--bg); border-radius: 10px; padding: 0 7px; line-height: 20px; }
+        .chip[aria-pressed="true"] { background: var(--crown); color: #000; border-color: var(--crown); }
+        .chip[aria-pressed="true"] b { background: rgba(0, 0, 0, .15); color: #000; }
+        .chip.bad b { background: var(--err); color: #000; }
+        /* Alert folders: one per topic, tap to open */
+        .folder { border: 1px solid var(--line); border-radius: 12px; margin-bottom: 8px; background: var(--card2); overflow: hidden; }
+        .folder-h { width: 100%; display: flex; align-items: center; gap: 10px; padding: 13px 14px; min-height: 50px; background: none; border: 0; color: var(--text); font-weight: 600; text-align: left; cursor: pointer; }
+        .folder-h .t { flex: 1; min-width: 0; }
+        .folder-h .c { color: var(--muted); font-variant-numeric: tabular-nums; }
+        .folder-h .hi { color: var(--err); font-size: 12px; border: 1px solid var(--err); border-radius: 10px; padding: 0 7px; white-space: nowrap; }
+        .folder-h .arr { color: var(--muted); width: 12px; text-align: center; }
+        .folder.open .folder-h { border-bottom: 1px solid var(--line); }
+        .folder-b { padding: 10px 10px 2px; }
+        .folder-b .alert { background: var(--card); }
+        .folder-foot { display: flex; justify-content: flex-end; padding: 2px 0 10px; }
+
         /* Home tiles: each tab opens on a grid of its sections; tapping one shows only that section */
         .home { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
         @media (min-width: 600px) { .home { grid-template-columns: repeat(3, 1fr); } }
@@ -455,32 +479,9 @@
             <section class="card">
                 <h2>Sign-in activity</h2>
                 <p class="sub">Sign-ins, failed or refused sign-ins, new and deleted accounts, account changes, reset emails and SMS codes. Newest first.</p>
+                <div class="chips" id="sec-ev-chips" role="group"></div>
                 <div class="filters">
-                    <select id="sec-ev-type" aria-label="Kind of activity">
-                        <option value="all">Everything but visits</option>
-                        <option value="problems">Only problems</option>
-                        <option value="signin">Signed in</option>
-                        <option value="signin_failed">Failed sign-ins</option>
-                        <option value="signin_refused">Refused accounts</option>
-                        <option value="signup">Sign-ups</option>
-                        <option value="user_created">Accounts created</option>
-                        <option value="user_deleted">Accounts deleted</option>
-                        <option value="account_changed">Accounts changed</option>
-                        <option value="email_sent">Emails sent</option>
-                        <option value="sms_sent">SMS codes sent</option>
-                        <option value="purchase">PlutoScan purchases</option>
-                        <option value="purchase_removed">PlutoScan paid access removed</option>
-                        <option value="course_denied">Turned away from the PlutoScan course</option>
-                        <option value="checkout">PlutoScan checkout steps</option>
-                        <option value="visit">PlutoScan visits</option>
-                        <option value="stripe_paid">Stripe payments</option>
-                        <option value="payment_failed">Stripe failed payments</option>
-                        <option value="checkout_expired">Stripe checkouts abandoned</option>
-                        <option value="refund">Stripe refunds</option>
-                        <option value="dispute">Stripe chargebacks</option>
-                        <option value="fraud_warning">Stripe fraud warnings</option>
-                    </select>
-                    <select id="sec-ev-app" aria-label="App"><option value="all">All apps</option></select>
+                    <select class="full" id="sec-ev-app" aria-label="App"><option value="all">All apps</option></select>
                     <input class="full" type="search" id="sec-ev-q" placeholder="Search email, IP, phone, error…" aria-label="Search sign-in activity">
                 </div>
                 <div id="sec-events"></div>
@@ -504,15 +505,15 @@
             <section class="card">
                 <h2>Database changes</h2>
                 <p class="sub">Every change to the watched parts of the database, with who made it. Tap Details for before and after.</p>
+                <div class="chips" id="sec-ch-chips" role="group"></div>
                 <div class="filters">
-                    <select id="sec-ch-area" aria-label="Area"><option value="all">All areas</option></select>
                     <select id="sec-ch-action" aria-label="Action">
                         <option value="all">Any action</option>
                         <option value="created">Created</option>
                         <option value="updated">Updated</option>
                         <option value="deleted">Deleted</option>
                     </select>
-                    <select class="full" id="sec-ch-by" aria-label="Made by">
+                    <select id="sec-ch-by" aria-label="Made by">
                         <option value="all">Made by anyone</option>
                         <option value="app_user">Signed-in people</option>
                         <option value="admin">Server or console</option>
@@ -544,16 +545,8 @@
             <section class="card">
                 <h2>Accounts</h2>
                 <p class="sub">Every sign-in account in Firebase, checked every 30 minutes. Pick PlutoScan to see its accounts and who has paid.</p>
+                <div class="chips" id="sec-acc-chips" role="group"></div>
                 <div class="filters">
-                    <select class="full" id="sec-acc-kind" aria-label="Kind of account">
-                        <option value="all">All E&amp;C accounts</option>
-                        <option value="staff">Staff (@ec.com)</option>
-                        <option value="customers">Everyone else</option>
-                        <option value="disabled">Disabled</option>
-                        <option value="pluto">PlutoScan accounts</option>
-                        <option value="pluto_paid">PlutoScan, paid</option>
-                        <option value="pluto_unpaid">PlutoScan, not paid</option>
-                    </select>
                     <input class="full" type="search" id="sec-acc-q" placeholder="Search email, phone, uid…" aria-label="Search accounts">
                 </div>
                 <div id="sec-accounts"></div>
