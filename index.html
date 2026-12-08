@@ -212,6 +212,9 @@
         .bar i { display: block; height: 100%; background: var(--crown); border-radius: 0 3px 3px 0; min-width: 2px; }
         .bar.bad i { background: var(--err); }
         .rank-sub { color: var(--muted); font-size: 12px; margin-top: 4px; }
+        .rank li.dig { cursor: pointer; }
+        .rank li.dig:active { background: var(--card2); }
+        .dig-arrow { color: var(--crown); font-weight: 700; }
         .rank-sub .e { color: var(--err); }
 
         /* ---------- Security ---------- */
@@ -747,7 +750,7 @@
     const stripTags = h => String(h || '').replace(/<[^>]*>/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
     // A ranked list: one row per item, with a bar scaled to the largest. rows: [{ name, value, sub (HTML), bad }]
     // Ranked list: the top RANK_FIRST rows, the rest behind "Show more" (they are short lists, so all rows are drawn and just hidden)
-    const RANK_FIRST = 5;
+    const RANK_FIRST = 10;
     // words (from the list's search box): only matching rows, all of them (not just the top ones), with no "Show more".
     // A row matches on its name, its sub line and its optional find text.
     function rankList(rows, emptyText, limit, words) {
@@ -758,7 +761,9 @@
         if (!list.length) return '<div class="empty">Nothing here matches your search.</div>';
         const extra = !searching && list.length > RANK_FIRST + 2 ? list.length - RANK_FIRST : 0; // one or two extra rows aren't worth a button
         return '<ol class="rank">' + list.map((r, i) =>
-            '<li' + (extra && i >= RANK_FIRST ? ' class="rank-extra" hidden' : '') + '><div class="rank-top"><span class="rank-name">' + esc(r.name) + '</span><span class="rank-val">' + fmt(r.value) + '</span></div>' +
+            // r.dig: tapping the row opens the matching log (security.js, "TAP TO DIG IN")
+            '<li class="' + (extra && i >= RANK_FIRST ? 'rank-extra' : '') + (r.dig ? ' dig' : '') + '"' + (extra && i >= RANK_FIRST ? ' hidden' : '') +
+                (r.dig ? ' data-dig="' + esc(JSON.stringify(r.dig)) + '" role="button" tabindex="0"' : '') + '><div class="rank-top"><span class="rank-name">' + esc(r.name) + (r.dig ? ' <span class="dig-arrow" aria-hidden="true">›</span>' : '') + '</span><span class="rank-val">' + fmt(r.value) + '</span></div>' +
             '<div class="bar' + (r.bad ? ' bad' : '') + '"><i style="width:' + (r.value / max * 100).toFixed(1) + '%"></i></div>' +
             (r.sub ? '<div class="rank-sub">' + r.sub + '</div>' : '') + '</li>').join('') + '</ol>' +
             (extra > 0 ? '<div class="more"><button class="btn-ghost" type="button" data-rank-toggle data-extra="' + extra + '" aria-expanded="false">Show more ▾ <span class="more-n">(' + fmt(extra) + ' more)</span></button></div>' : '');
@@ -853,6 +858,8 @@
             panel.querySelector('.home').hidden = !!sec;
             panel.querySelector('.backbar').hidden = !sec;
             if (sec) panel.querySelector('.backbar h2').textContent = SECTIONS[v][sec];
+            // A card whose heading is the same as the section name doesn't repeat it
+            panel.querySelectorAll('.group .card h2').forEach(h => { h.hidden = !!sec && h.textContent.trim() === SECTIONS[v][sec]; });
             panel.querySelectorAll('.group').forEach(g => { g.hidden = g.dataset.group !== sec; });
         });
         if (changedView) { if (view === 'security') ecSecurity.show(); else ecSecurity.hide(); }
@@ -1066,7 +1073,7 @@
                 });
             });
             fillUserFilter();
-            setStatus('Updated ' + new Date().toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit' }));
+            setStatus('Updated ' + new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }));
             render();
         } catch (err) {
             console.error(err);

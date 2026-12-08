@@ -10,7 +10,7 @@
 (function () {
     const LOG = 'security_log';
     const ROW_LIMIT = 5000;        // most entries read per list, newest first
-    const FIRST_SHOW = 5;          // rows shown in each activity list before "Show more"
+    const FIRST_SHOW = 20;         // rows shown in each activity list before "Show more"
     const SHOW_STEP = 20;          // rows each "Show more" adds
     const AUTO_REFRESH = 2 * 60 * 1000;
 
@@ -62,10 +62,13 @@
     }
     function when(at) {
         if (!at) return '';
-        const d = new Date(at);
-        const today = new Date().toDateString() === d.toDateString();
-        return (today ? '' : d.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' }) + ' ') +
-            d.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+        // "Today 6:44 PM", "Yesterday 6:44 PM", "Dec 5, 6:44 PM" (and the year when it isn't this year)
+        const d = new Date(at), now = new Date();
+        const yesterday = new Date(now); yesterday.setDate(now.getDate() - 1);
+        const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+        if (d.toDateString() === now.toDateString()) return 'Today ' + time;
+        if (d.toDateString() === yesterday.toDateString()) return 'Yesterday ' + time;
+        return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' }) + ', ' + time;
     }
     // Entries forwarded from another app (PlutoScan) are stamped with when they arrived here;
     // their own time is kept in sentAt. Show it when they arrived late, e.g. resent after an outage.
@@ -156,7 +159,7 @@
             if (auto !== true) shown = FIRST();
             fillFilters();
             render();
-            status('Updated ' + new Date().toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit' }) +
+            status('Updated ' + new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) +
                 (data.cut.events || data.cut.changes ? '. Only the newest ' + fmt(ROW_LIMIT) + ' entries of each list are shown; pick a shorter range to see the rest.' : ''));
         } catch (err) {
             console.error(err);
@@ -307,7 +310,7 @@
         ['pluto', 'PlutoScan', []],
         ['watchers', 'Watchers and other', []]
     ];
-    const TOPIC_FIRST = 10;        // alerts shown in an open folder before "Show more"
+    const TOPIC_FIRST = 20;        // alerts shown in an open folder before "Show more"
     let topicRows = {};            // the alerts in each folder, as last drawn
     const openTopics = new Set();
     let topicShown = {};
@@ -406,20 +409,22 @@
             const of = data.changes.filter(c => c.area === area);
             const by = act => of.filter(c => c.action === act).length;
             const parts = [['created', by('created')], ['updated', by('updated')], ['deleted', by('deleted')]].filter(p => p[1]);
-            return { name: area, value: n, sub: parts.map(p => (p[0] === 'deleted' ? '<span class="e">' : '<span>') + fmt(p[1]) + ' ' + p[0] + '</span>').join(' · ') };
+            return { name: area, value: n, dig: { section: 'changes', area }, sub: parts.map(p => (p[0] === 'deleted' ? '<span class="e">' : '<span>') + fmt(p[1]) + ' ' + p[0] + '</span>').join(' · ') };
         }), 'No database changes in this range.', 12, searchWords($('sec-areas-q').value));
     }
 
     // The top-10 lists. A search looks through every row, not only the top 10.
     const failedSignIns = () => data.events.filter(e => e.type === 'signin_failed' || e.type === 'signin_refused');
     const ranks = (rows, bad) => rows.map(r => ({ name: r[0], value: r[1], bad }));
-    function renderTopEmail() { $('sec-top-email').innerHTML = rankList(ranks(count(failedSignIns(), e => e.email || '(no email)'), true), 'None in this range.', 10, searchWords($('sec-email-q').value)); }
-    function renderTopIp() { $('sec-top-ip').innerHTML = rankList(ranks(count(failedSignIns(), e => e.ip), true), 'None in this range.', 10, searchWords($('sec-ip-q').value)); }
+    // dig: tapping a row opens the matching log (see "TAP TO DIG IN" below)
+    const digTo = (section, extra) => r => Object.assign(r, { dig: Object.assign({ section, q: r.name }, extra) });
+    function renderTopEmail() { $('sec-top-email').innerHTML = rankList(ranks(count(failedSignIns(), e => e.email || '(no email)'), true).map(r => r.name === '(no email)' ? r : digTo('signins', { kind: 'problems' })(r)), 'None in this range.', 10, searchWords($('sec-email-q').value)); }
+    function renderTopIp() { $('sec-top-ip').innerHTML = rankList(ranks(count(failedSignIns(), e => e.ip), true).map(digTo('signins', { kind: 'problems' })), 'None in this range.', 10, searchWords($('sec-ip-q').value)); }
     function renderTopWriters() {
         // Also findable by the uid behind a name
         const uids = {};
         data.changes.forEach(c => { if (c.by && c.by.uid) uids[who(c.by)] = c.by.uid; });
-        $('sec-top-writers').innerHTML = rankList(ranks(count(data.changes, c => who(c.by)), false).map(r => Object.assign(r, { find: uids[r.name] })),
+        $('sec-top-writers').innerHTML = rankList(ranks(count(data.changes, c => who(c.by)), false).map(r => digTo('changes')(Object.assign(r, { find: uids[r.name] }))),
             'None in this range.', 10, searchWords($('sec-writers-q').value));
     }
     function renderTop() { renderTopEmail(); renderTopIp(); renderTopWriters(); }
@@ -829,6 +834,20 @@
         $('sec-ev-q').addEventListener('input', () => { shown.events = FIRST_SHOW; renderEvents(); });
         ['sec-ch-action', 'sec-ch-by'].forEach(id => $(id).addEventListener('change', () => { shown.changes = FIRST_SHOW; renderChanges(); }));
         $('sec-ch-q').addEventListener('input', () => { shown.changes = FIRST_SHOW; renderChanges(); });
+        // TAP TO DIG IN: a row of a top list opens the full log, narrowed to that email, IP, person or area
+        $('view-security').addEventListener('click', e => {
+            const row = e.target.closest('[data-dig]'); if (!row || e.target.closest('[data-rank-toggle]')) return;
+            const d = JSON.parse(row.dataset.dig);
+            if (d.section === 'signins') {
+                evKind = d.kind || 'all'; $('sec-ev-app').value = 'all'; $('sec-ev-q').value = d.q || '';
+                shown.events = FIRST_SHOW; renderEvents();
+            } else {
+                chArea = d.area || 'all'; $('sec-ch-action').value = 'all'; $('sec-ch-by').value = 'all'; $('sec-ch-q').value = d.q || '';
+                shown.changes = FIRST_SHOW; renderChanges();
+            }
+            showView('security', d.section, true);
+        });
+        $('view-security').addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[data-dig]')) { e.preventDefault(); e.target.click(); } });
         // The button rows above Sign-in activity, Database changes and Accounts
         $('view-security').addEventListener('click', e => {
             const b = e.target.closest('[data-chip]'); if (!b) return;
