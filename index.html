@@ -872,6 +872,51 @@
         ecPush.state = 'off';
     }
 
+    // ===== APP UPDATES (Android app only) =====
+    // Each merge to main makes a new web update: the Android build zips www/ as www-<build>.zip into the
+    // GitHub release "web-live" (.github/workflows/android.yml). The app checks it when opened and when
+    // brought back, downloads a newer one in the background, and switches to it on the next start, so the
+    // app updates itself with no reinstall. The download is checked against the sha256 in the release
+    // notes. If an update fails to start, the updater goes back to the last copy that worked
+    // (notifyAppReady, at the end of this script, says the page started fine).
+    // Only the page updates this way. Changes to the Android part itself (new plugins, icons) still need a
+    // new APK, which installs over the old one because every build is signed with the same key.
+    const Updater = CAP ? CAP.registerPlugin('CapacitorUpdater') : null;
+    const WEB_BUILD = Number(window.EC_WEB_BUILD) || 0;   // set by scripts/copy-web.mjs
+    const UPDATE_INFO_URL = 'https://api.github.com/repos/ogpoopdogg/usage/releases/tags/web-live';
+    const UPDATE_EVERY = 15 * 60 * 1000;
+    let updateCheckedAt = 0, updateBusy = false, updateReady = null;
+    async function checkForUpdate() {
+        if (!Updater || updateBusy || updateReady || Date.now() - updateCheckedAt < UPDATE_EVERY) return;
+        updateBusy = true;
+        updateCheckedAt = Date.now();
+        try {
+            const res = await fetch(UPDATE_INFO_URL, { cache: 'no-store', headers: { Accept: 'application/vnd.github+json' } });
+            if (!res.ok) return;
+            const rel = await res.json();
+            let info = {};
+            try { info = JSON.parse(String(rel.body || '').match(/\{[^}]*\}/)[0]); } catch (e) { return; }
+            const build = Number(info.build);
+            const asset = (rel.assets || []).find(a => a.name === 'www-' + build + '.zip');
+            if (!asset || !(build > WEB_BUILD) || !/^[0-9a-f]{64}$/.test(info.sha256 || '')) return;
+            // Already downloaded? Skip one that failed to start before, so a broken update isn't retried forever.
+            const { bundles } = await Updater.list();
+            let bundle = (bundles || []).find(b => b.version === String(build));
+            if (bundle && bundle.status === 'error') return;
+            if (!bundle || bundle.status !== 'success') {
+                bundle = await Updater.download({ url: asset.browser_download_url, version: String(build), checksum: info.sha256 });
+            }
+            await Updater.next({ id: bundle.id });
+            updateReady = bundle;
+            toast('App update ready', 'It starts the next time you open the app. Tap here to restart now.', () => Updater.set({ id: bundle.id }));
+        } catch (err) {
+            console.warn('Update check failed', err);
+        } finally {
+            updateBusy = false;
+        }
+    }
+    if (Updater) document.addEventListener('visibilitychange', () => { if (!document.hidden) checkForUpdate(); });
+
     // ===== CONTROLS =====
     function pressed(segId, attr, value) {
         document.querySelectorAll('#' + segId + ' button').forEach(b =>
@@ -1060,6 +1105,12 @@
                 }
             }
         });
+    }
+
+    // The page started fine: tell the updater to keep this copy (otherwise it goes back to the last good one), then look for a newer one.
+    if (Updater) {
+        Updater.notifyAppReady().catch(err => console.warn('notifyAppReady failed', err));
+        checkForUpdate();
     }
 </script>
 <script src="security.js"></script>
