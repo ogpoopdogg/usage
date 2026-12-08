@@ -34,6 +34,8 @@ jobs:
         run: npm ci && node --test
 
       - name: Copy the web app into the Android project
+        env:
+          WEB_BUILD: ${{ github.run_number }}
         run: npm ci && npm run sync
 
       - name: Add Firebase config (google-services.json)
@@ -117,3 +119,25 @@ jobs:
             --target "${{ github.sha }}" \
             --title "E&C Usage build ${{ github.run_number }}" \
             --notes "Android app. Open this page on the phone and tap the .apk to install."
+
+      # Web update for the installed app (see "APP UPDATES" in index.html). On main only: the page part of
+      # the app (www/) as www-<build>.zip in the release "web-live", with its sha256 in the notes. The app
+      # downloads it by itself and switches to it the next time it opens, so no reinstall is needed.
+      - name: Publish web update for the app
+        if: ${{ github.ref == 'refs/heads/main' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD: ${{ github.run_number }}
+        run: |
+          (cd www && zip -qr -X "../dist/www-$BUILD.zip" .)
+          SUM=$(sha256sum "dist/www-$BUILD.zip" | cut -d' ' -f1)
+          # Never replace a newer update with an older one (two merges close together)
+          LIVE=$(gh release view web-live --json body --jq .body 2>/dev/null | grep -o '"build":[0-9]*' | grep -o '[0-9]*$' || true)
+          if [ -n "$LIVE" ] && [ "$LIVE" -ge "$BUILD" ]; then echo "web-live already has build $LIVE"; exit 0; fi
+          gh release delete web-live --cleanup-tag -y || true
+          gh release create web-live "dist/www-$BUILD.zip" --target "${{ github.sha }}" --prerelease \
+            --title "App web update $BUILD" \
+            --notes "{\"build\":$BUILD,\"sha256\":\"$SUM\"}
+
+          The installed E&C Usage app downloads this by itself. Nothing to do here."
+          echo "::notice::Published web update $BUILD for the app."
