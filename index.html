@@ -204,6 +204,10 @@
         .alert-actions label { color: var(--muted); font-size: 14px; display: flex; gap: 8px; align-items: center; }
         .filters { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
         .filters .full { grid-column: 1 / -1; }
+        /* Search box at the top of a list: narrows it down as you type */
+        input.find { margin: 0 0 10px; }
+        .sheet-find { position: sticky; top: calc(66px + env(safe-area-inset-top, 0px)); z-index: 1; background: var(--bg); padding: 0 0 4px; margin: -2px 0 6px; }
+        .sheet-find input.find { margin: 0; }
         .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
         .warnbox { border: 1px solid var(--warn); border-radius: 10px; padding: 12px 14px; color: var(--text); margin-bottom: 12px; font-size: 14px; }
 
@@ -360,11 +364,13 @@
             <section class="card">
                 <h2>By person</h2>
                 <p class="sub">Who triggered the most requests. Highest first.</p>
+                <input class="find" type="search" id="people-q" placeholder="Search people…" aria-label="Search people" enterkeyhint="search" autocomplete="off">
                 <div id="people"></div>
             </section>
             <section class="card">
                 <h2>By API</h2>
                 <p class="sub">Which kind of Google request, with its busiest calls.</p>
+                <input class="find" type="search" id="apis-q" placeholder="Search APIs or calls…" aria-label="Search APIs" enterkeyhint="search" autocomplete="off">
                 <div id="apis"></div>
             </section>
         </div>
@@ -414,6 +420,7 @@
                 <label><input type="checkbox" id="sec-show-seen"> Show seen</label>
                 <button class="btn-ghost small" id="sec-ack-all" type="button">Mark all as seen</button>
             </div>
+            <input class="find" type="search" id="sec-al-q" placeholder="Search alerts (seen ones too)…" aria-label="Search alerts" enterkeyhint="search" autocomplete="off">
             <div id="sec-hidden-note"></div>
             <div id="sec-alerts"></div>
         </section>
@@ -432,21 +439,25 @@
             <section class="card">
                 <h2>Database changes by area</h2>
                 <p class="sub">Most changed first.</p>
+                <input class="find" type="search" id="sec-areas-q" placeholder="Search areas…" aria-label="Search database areas" enterkeyhint="search" autocomplete="off">
                 <div id="sec-areas"></div>
             </section>
             <section class="card">
                 <h2>Most changes by</h2>
                 <p class="sub">Who changed the database most.</p>
+                <input class="find" type="search" id="sec-writers-q" placeholder="Search people…" aria-label="Search who made changes" enterkeyhint="search" autocomplete="off">
                 <div id="sec-top-writers"></div>
             </section>
             <section class="card">
                 <h2>Failed sign-ins by email</h2>
                 <p class="sub">Failed and refused, top 10.</p>
+                <input class="find" type="search" id="sec-email-q" placeholder="Search emails…" aria-label="Search failed sign-ins by email" enterkeyhint="search" autocomplete="off">
                 <div id="sec-top-email"></div>
             </section>
             <section class="card">
                 <h2>Failed sign-ins by IP</h2>
                 <p class="sub">Failed and refused, top 10.</p>
+                <input class="find" type="search" id="sec-ip-q" placeholder="Search IP addresses…" aria-label="Search failed sign-ins by IP" enterkeyhint="search" autocomplete="off">
                 <div id="sec-top-ip"></div>
             </section>
         </div>
@@ -545,6 +556,8 @@
         <button class="btn-ghost" type="button" id="alert-sheet-close">Done</button>
     </div>
     <div class="sheet-body">
+        <div class="sheet-find"><input class="find" type="search" id="notify-q" placeholder="Find a kind of alert…" aria-label="Find a kind of alert" enterkeyhint="search" autocomplete="off"></div>
+        <p class="phones" id="notify-q-none" hidden>No kind of alert matches your search.</p>
         <h3 class="sheet-h" id="hidden-kinds-head">Hidden alerts</h3>
         <p class="sub">Kinds of alert you hid with the switch inside an alert. They don't show in the list or send a notification, but they are still watched and saved, so showing one again brings its alerts back.</p>
         <div id="hidden-kinds"></div>
@@ -696,14 +709,28 @@
         return '<div class="tile' + (tone ? ' ' + tone : '') + '"><strong' + (word ? ' class="word"' : '') + '>' +
             (typeof value === 'number' ? compact(value) : esc(value)) + '</strong><span>' + esc(label) + '</span></div>';
     }
+    // ===== SEARCH BOXES =====
+    // Every word typed must appear somewhere in the row, in any order, any case.
+    // "failed timeclock" finds rows that mention both words.
+    function searchWords(q) { return String(q || '').toLowerCase().split(/\s+/).filter(Boolean); }
+    function hasWords(words, parts) {
+        if (!words.length) return true;
+        const hay = parts.map(v => (v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v))).join(' ').toLowerCase();
+        return words.every(w => hay.includes(w));
+    }
+    const stripTags = h => String(h || '').replace(/<[^>]*>/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
     // A ranked list: one row per item, with a bar scaled to the largest. rows: [{ name, value, sub (HTML), bad }]
     // Ranked list: the top RANK_FIRST rows, the rest behind "Show more" (they are short lists, so all rows are drawn and just hidden)
     const RANK_FIRST = 5;
-    function rankList(rows, emptyText, limit) {
+    // words (from the list's search box): only matching rows, all of them (not just the top ones), with no "Show more".
+    // A row matches on its name, its sub line and its optional find text.
+    function rankList(rows, emptyText, limit, words) {
         if (!rows.length) return '<div class="empty">' + esc(emptyText) + '</div>';
         const max = Math.max(...rows.map(r => r.value), 1);
-        const list = rows.slice(0, limit || rows.length);
-        const extra = list.length > RANK_FIRST + 2 ? list.length - RANK_FIRST : 0; // one or two extra rows aren't worth a button
+        const searching = !!(words && words.length);
+        const list = searching ? rows.filter(r => hasWords(words, [r.name, stripTags(r.sub), r.find])) : rows.slice(0, limit || rows.length);
+        if (!list.length) return '<div class="empty">Nothing here matches your search.</div>';
+        const extra = !searching && list.length > RANK_FIRST + 2 ? list.length - RANK_FIRST : 0; // one or two extra rows aren't worth a button
         return '<ol class="rank">' + list.map((r, i) =>
             '<li' + (extra && i >= RANK_FIRST ? ' class="rank-extra" hidden' : '') + '><div class="rank-top"><span class="rank-name">' + esc(r.name) + '</span><span class="rank-val">' + fmt(r.value) + '</span></div>' +
             '<div class="bar' + (r.bad ? ' bad' : '') + '"><i style="width:' + (r.value / max * 100).toFixed(1) + '%"></i></div>' +
@@ -953,17 +980,8 @@
             tile(people[0] ? userName(people[0].key) : '—', people[0] ? 'Most requests (' + fmt(people[0].n) + ')' : 'Most requests', '', true) +
             tile(fams[0] ? familyLabel(fams[0].key) : '—', fams[0] ? 'Busiest API (' + fmt(fams[0].n) + ')' : 'Busiest API', '', true);
 
-        const none = 'No Google requests recorded for this range and filter.';
-        $('people').innerHTML = rankList(people.map(p => {
-            const top = sums(rows.filter(r => r.uid === p.key), r => familyOf(r.api)).slice(0, 3);
-            return { name: userName(p.key), value: p.n,
-                sub: esc(top.map(t => familyLabel(t.key) + ' ' + fmt(t.n)).join(' · ')) + (p.err ? ' · <span class="e">' + fmt(p.err) + ' failed</span>' : '') };
-        }), none);
-        $('apis').innerHTML = rankList(fams.map(f => {
-            const calls = sums(rows.filter(r => familyOf(r.api) === f.key), r => r.api).slice(0, 3);
-            return { name: familyLabel(f.key), value: f.n,
-                sub: esc(calls.map(c => callLabel(c.key) + ' ' + fmt(c.n)).join(' · ')) + (f.err ? ' · <span class="e">' + fmt(f.err) + ' failed</span>' : '') };
-        }), none);
+        renderPeople(rows, people);
+        renderApis(rows, fams);
 
         // Per day (only when the range has more than one day)
         const days = daysBetween(range.from, range.to);
@@ -980,6 +998,31 @@
         columnChart('hours-chart', byHour.map((_, h) => (h % 12 === 0 ? 12 : h % 12) + (h < 12 ? 'a' : 'p')),
             [{ label: 'Requests', data: byHour, color: '#E8E400' }], charts);
     }
+
+    // By person and By API, each narrowed by its own search box
+    const NO_REQUESTS = 'No Google requests recorded for this range and filter.';
+    function renderPeople(rows, people) {
+        rows = rows || filtered();
+        people = people || sums(rows, r => r.uid);
+        $('people').innerHTML = rankList(people.map(p => {
+            const mine = rows.filter(r => r.uid === p.key);
+            const fams = sums(mine, r => familyOf(r.api));
+            return { name: userName(p.key), value: p.n, find: [p.key, fams.map(t => familyLabel(t.key)).join(' '), mine.map(r => r.app).join(' ')].join(' '),
+                sub: esc(fams.slice(0, 3).map(t => familyLabel(t.key) + ' ' + fmt(t.n)).join(' · ')) + (p.err ? ' · <span class="e">' + fmt(p.err) + ' failed</span>' : '') };
+        }), NO_REQUESTS, 0, searchWords($('people-q').value));
+    }
+    function renderApis(rows, fams) {
+        rows = rows || filtered();
+        fams = fams || sums(rows, r => familyOf(r.api));
+        $('apis').innerHTML = rankList(fams.map(f => {
+            const calls = sums(rows.filter(r => familyOf(r.api) === f.key), r => r.api);
+            // Searching also finds an API by any of its calls, not only the three busiest shown
+            return { name: familyLabel(f.key), value: f.n, find: f.key + ' ' + calls.map(c => callLabel(c.key) + ' ' + c.key).join(' '),
+                sub: esc(calls.slice(0, 3).map(c => callLabel(c.key) + ' ' + fmt(c.n)).join(' · ')) + (f.err ? ' · <span class="e">' + fmt(f.err) + ' failed</span>' : '') };
+        }), NO_REQUESTS, 0, searchWords($('apis-q').value));
+    }
+    $('people-q').addEventListener('input', () => renderPeople());
+    $('apis-q').addEventListener('input', () => renderApis());
 
     // ===== CHARTS =====
     // Simple column charts: one colour per series, thin bars, a light grid, a tooltip on tap.
