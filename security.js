@@ -4,7 +4,7 @@
 // writes acks/{alertId} (an alert marked as seen), notify (which alerts send a phone notification,
 // and which kinds are hidden from the alert list: types.hide_<type>, see functions/alert-types.js),
 // push_test (the test button) and, in the Android app, push_tokens (index.html, setupPush).
-// Uses $, esc, fmt, tile, rankList, columnChart, db, TS, ecPush and ADMIN_EMAIL from index.html,
+// Uses $, esc, fmt, tile, rankList, searchWords, hasWords, columnChart, db, TS, ecPush and ADMIN_EMAIL from index.html,
 // and EC_ALERT_TYPES from functions/alert-types.js.
 
 (function () {
@@ -218,12 +218,22 @@
     // Alerts of kinds that aren't hidden. Hidden kinds are still saved; they just don't show.
     function visibleAlerts() { return data.alerts.filter(a => !AT.isHidden(a, data.notify)); }
 
+    function alertText(a) {
+        return [a.level, a.title, a.detail, AT.TYPES[AT.typeOf(a)].label, whenOf(a), a.src, data.acks[a.id] ? 'seen' : 'new'];
+    }
     function renderAlerts() {
         const showSeen = $('sec-show-seen').checked;
+        const words = searchWords($('sec-al-q').value);
         const visible = visibleAlerts();
-        const rows = visible.filter(a => showSeen || !data.acks[a.id]);
+        // While searching, seen alerts are searched too, so an old one can still be found
+        const rows = visible.filter(a => (words.length || showSeen || !data.acks[a.id]) && hasWords(words, alertText(a)));
         $('sec-ack-all').disabled = !visible.some(a => !data.acks[a.id]);
         $('sec-hidden-note').innerHTML = hiddenNote();
+        if (!rows.length && words.length) {
+            $('sec-alerts').innerHTML = '<div class="empty">No alert from the last 30 days matches your search.' +
+                (AT.hiddenTypes(data.notify).length ? ' Alerts of hidden kinds are not searched.' : '') + '</div>';
+            return;
+        }
         if (!rows.length) {
             $('sec-alerts').innerHTML = '<div class="empty">' + (visible.length ? 'Every alert has been marked as seen.' : data.alerts.length ? 'No alerts to show. The ones from the last 30 days are all of hidden kinds.' : 'No alerts in the last 30 days.') + '</div>';
             return;
@@ -312,23 +322,32 @@
             { label: 'Failed or refused', data: badN, color: '#FF6B5B' }
         ], charts);
 
-        // Changes by area, most changed first
+        renderAreas();
+    }
+    // Changes by area, most changed first
+    function renderAreas() {
         const areas = count(data.changes, c => c.area);
         $('sec-areas').innerHTML = rankList(areas.map(([area, n]) => {
             const of = data.changes.filter(c => c.area === area);
             const by = act => of.filter(c => c.action === act).length;
             const parts = [['created', by('created')], ['updated', by('updated')], ['deleted', by('deleted')]].filter(p => p[1]);
             return { name: area, value: n, sub: parts.map(p => (p[0] === 'deleted' ? '<span class="e">' : '<span>') + fmt(p[1]) + ' ' + p[0] + '</span>').join(' · ') };
-        }), 'No database changes in this range.', 12);
+        }), 'No database changes in this range.', 12, searchWords($('sec-areas-q').value));
     }
 
-    function renderTop() {
-        const failed = data.events.filter(e => e.type === 'signin_failed' || e.type === 'signin_refused');
-        const ranks = (rows, bad) => rows.map(r => ({ name: r[0], value: r[1], bad }));
-        $('sec-top-email').innerHTML = rankList(ranks(count(failed, e => e.email || '(no email)'), true), 'None in this range.', 10);
-        $('sec-top-ip').innerHTML = rankList(ranks(count(failed, e => e.ip), true), 'None in this range.', 10);
-        $('sec-top-writers').innerHTML = rankList(ranks(count(data.changes, c => who(c.by)), false), 'None in this range.', 10);
+    // The top-10 lists. A search looks through every row, not only the top 10.
+    const failedSignIns = () => data.events.filter(e => e.type === 'signin_failed' || e.type === 'signin_refused');
+    const ranks = (rows, bad) => rows.map(r => ({ name: r[0], value: r[1], bad }));
+    function renderTopEmail() { $('sec-top-email').innerHTML = rankList(ranks(count(failedSignIns(), e => e.email || '(no email)'), true), 'None in this range.', 10, searchWords($('sec-email-q').value)); }
+    function renderTopIp() { $('sec-top-ip').innerHTML = rankList(ranks(count(failedSignIns(), e => e.ip), true), 'None in this range.', 10, searchWords($('sec-ip-q').value)); }
+    function renderTopWriters() {
+        // Also findable by the uid behind a name
+        const uids = {};
+        data.changes.forEach(c => { if (c.by && c.by.uid) uids[who(c.by)] = c.by.uid; });
+        $('sec-top-writers').innerHTML = rankList(ranks(count(data.changes, c => who(c.by)), false).map(r => Object.assign(r, { find: uids[r.name] })),
+            'None in this range.', 10, searchWords($('sec-writers-q').value));
     }
+    function renderTop() { renderTopEmail(); renderTopIp(); renderTopWriters(); }
 
     // ----- sign-in activity -----
     function fillFilters() {
@@ -344,16 +363,16 @@
             options.map(o => '<option value="' + esc(o[0]) + '">' + esc(o[1]) + '</option>').join('');
         sel.value = options.some(o => o[0] === keep) ? keep : 'all';
     }
-    function matches(text, q) { return !q || String(text || '').toLowerCase().includes(q); }
 
     function renderEvents() {
         const type = $('sec-ev-type').value, app = $('sec-ev-app').value;
-        const q = $('sec-ev-q').value.trim().toLowerCase();
+        const words = searchWords($('sec-ev-q').value);
         const rows = data.events.filter(e =>
             // Visits are many and rarely interesting, so only their own filter shows them.
             (type === 'all' ? e.type !== 'visit' : type === 'problems' ? !e.ok : e.type === type) &&
             (app === 'all' || e.app === app) &&
-            (!q || [e.email, e.claimedEmail, e.ip, e.uid, e.phone, e.code, e.reason, e.ua].some(v => matches(v, q))));
+            hasWords(words, [e.email, e.claimedEmail, e.ip, e.uid, e.phone, e.code, e.reason, e.ua, deviceName(e.ua), e.app, typeLabel(e.type),
+                e.action, e.method, e.provider, e.emailType, e.smsType, e.step, e.amount, e.page, e.referrer, e.changes, whenOf(e)]));
         if (!rows.length) { $('sec-events').innerHTML = '<div class="empty">No sign-in activity matches.</div>'; return; }
         const detail = e => {
             const bits = [];
@@ -402,12 +421,12 @@
     // ----- database changes -----
     function renderChanges() {
         const area = $('sec-ch-area').value, action = $('sec-ch-action').value, by = $('sec-ch-by').value;
-        const q = $('sec-ch-q').value.trim().toLowerCase();
+        const words = searchWords($('sec-ch-q').value);
         const rows = data.changes.filter(c =>
             (area === 'all' || c.area === area) && (action === 'all' || c.action === action) &&
             (by === 'all' || (c.by && c.by.type === by)) &&
-            (!q || matches(c.path, q) || matches(who(c.by), q) || matches(c.by && c.by.uid, q) ||
-                (c.fields || []).some(f => matches(f.f, q) || matches(f.b, q) || matches(f.a, q))));
+            hasWords(words, [c.path, c.area, c.action, who(c.by), c.by && c.by.uid, whenOf(c),
+                (c.fields || []).map(f => [f.f, f.b, f.a])]));
         if (!rows.length) { $('sec-changes').innerHTML = '<div class="empty">No database changes match.</div>'; return; }
         const tone = { created: 'ok', updated: 'info', deleted: 'bad' };
         $('sec-changes').innerHTML = '<ul class="items">' +
@@ -448,9 +467,9 @@
 
     // ----- accounts -----
     function renderAccounts() {
-        const q = $('sec-acc-q').value.trim().toLowerCase();
+        const words = searchWords($('sec-acc-q').value);
         const kind = $('sec-acc-kind').value;
-        if (kind === 'pluto' || kind === 'pluto_paid' || kind === 'pluto_unpaid') { renderPlutoAccounts(kind, q); return; }
+        if (kind === 'pluto' || kind === 'pluto_paid' || kind === 'pluto_unpaid') { renderPlutoAccounts(kind, words); return; }
         const uids = Object.keys(data.census);
         if (!uids.length) {
             $('sec-accounts').innerHTML = '<div class="empty">The account list fills in within 30 minutes of the functions being deployed.</div>';
@@ -460,11 +479,12 @@
             .filter(a => {
                 const staff = /@ec\.com$/.test(a.email || '');
                 return (kind === 'all' || (kind === 'staff' && staff) || (kind === 'customers' && !staff) || (kind === 'disabled' && a.disabled)) &&
-                    (!q || [a.email, a.phone, a.uid, a.providers].some(v => matches(v, q)));
+                    hasWords(words, [a.email, a.phone, a.uid, a.providers, a.disabled ? 'disabled' : '', staff ? 'staff' : '',
+                        Object.values(data.devices[a.uid] || {}).map(d => d.name || deviceName(d.ua))]);
             })
             .sort((a, b) => (Date.parse(b.lastSignIn) || 0) - (Date.parse(a.lastSignIn) || 0));
         const date = s => (s && Date.parse(s) ? when(Date.parse(s)) : '');
-        $('sec-accounts').innerHTML = '<p class="status" style="margin:0 0 8px">' + fmt(rows.length) + ' accounts. Latest sign-in first.</p><ul class="items">' +
+        $('sec-accounts').innerHTML = '<p class="status" style="margin:0 0 8px">' + fmt(rows.length) + (words.length ? ' of ' + fmt(uids.length) : '') + ' accounts. Latest sign-in first.</p><ul class="items">' +
             rows.map(a => {
                 const devices = Object.values(data.devices[a.uid] || {});
                 const notes = [];
@@ -483,7 +503,7 @@
     }
 
     // PlutoScan accounts (its own Firebase project), from auditPlutoCensus every 30 minutes
-    function renderPlutoAccounts(kind, q) {
+    function renderPlutoAccounts(kind, words) {
         const uids = Object.keys(data.pluto);
         if (!uids.length) {
             $('sec-accounts').innerHTML = '<div class="empty">The PlutoScan account list fills in within 30 minutes of its functions being deployed (see plutoscan-audit/README.md).</div>';
@@ -491,11 +511,11 @@
         }
         const rows = uids.map(uid => Object.assign({ uid }, data.pluto[uid]))
             .filter(a => (kind === 'pluto' || (kind === 'pluto_paid') === !!a.paid) &&
-                (!q || [a.email, a.uid, a.providers].some(v => matches(v, q))))
+                hasWords(words, [a.email, a.uid, a.providers, a.paid ? 'paid' : 'not paid']))
             .sort((a, b) => (Date.parse(b.created) || 0) - (Date.parse(a.created) || 0));
         const date = s => (s && Date.parse(s) ? when(Date.parse(s)) : '');
         const paid = uids.filter(u => data.pluto[u] && data.pluto[u].paid).length;
-        $('sec-accounts').innerHTML = '<p class="status" style="margin:0 0 8px">' + fmt(uids.length) + ' PlutoScan accounts, ' + fmt(paid) + ' paid. Newest first.</p><ul class="items">' +
+        $('sec-accounts').innerHTML = '<p class="status" style="margin:0 0 8px">' + (words.length ? fmt(rows.length) + ' match. ' : '') + fmt(uids.length) + ' PlutoScan accounts, ' + fmt(paid) + ' paid. Newest first.</p><ul class="items">' +
             rows.map(a => {
                 const notes = [];
                 if (a.disabled) notes.push(pill('disabled', 'warn'));
@@ -564,7 +584,25 @@
                     '<span class="txt">' + esc(T.label) + (hid ? '<small>Hidden, so no notification. Show it again under Hidden alerts above.</small>' : T.help ? '<small>' + esc(T.help) + '</small>' : '') + '</span>' +
                     pill(T.level, tone[T.level]) + '</label>';
             }).join('') + '</fieldset>').join('');
+        filterSheet();
         renderSummary();
+    }
+    // The "Find a kind of alert" box at the top of the Alerts sheet: hides the rows that don't match
+    function filterSheet() {
+        const words = searchWords($('notify-q').value);
+        let any = false;
+        const check = (row, group) => {
+            // A row matches on its own words or its group's name ("PlutoScan" shows every PlutoScan kind)
+            row.hidden = !hasWords(words, [row.textContent, group]);
+            if (!row.hidden) any = true;
+        };
+        document.querySelectorAll('#hidden-kinds .check-row').forEach(row => check(row, ''));
+        document.querySelectorAll('#notify-types fieldset').forEach(fs => {
+            const rows = fs.querySelectorAll('.check-row');
+            rows.forEach(row => check(row, fs.querySelector('legend').textContent));
+            fs.hidden = !Array.from(rows).some(r => !r.hidden);
+        });
+        $('notify-q-none').hidden = !words.length || any;
     }
     // fromList: saved from the switch inside an alert, so errors show above the Security tab, not in the sheet.
     function saveSettings(next, fromList) {
@@ -641,6 +679,7 @@
             saveSettings({ on: true, types });
         });
         $('notify-test').addEventListener('click', sendTest);
+        $('notify-q').addEventListener('input', filterSheet);
         $('hidden-kinds').addEventListener('click', e => { const b = e.target.closest('[data-unhide]'); if (b) setHidden(b.dataset.unhide, false); });
     }
 
@@ -678,6 +717,11 @@
         $('sec-ch-q').addEventListener('input', () => { shown.changes = FIRST_SHOW; renderChanges(); });
         $('sec-acc-kind').addEventListener('change', renderAccounts);
         $('sec-acc-q').addEventListener('input', renderAccounts);
+        $('sec-al-q').addEventListener('input', () => { shown.alerts = FIRST_SHOW; renderAlerts(); });
+        $('sec-areas-q').addEventListener('input', renderAreas);
+        $('sec-writers-q').addEventListener('input', renderTopWriters);
+        $('sec-email-q').addEventListener('input', renderTopEmail);
+        $('sec-ip-q').addEventListener('input', renderTopIp);
         $('sec-changes').addEventListener('click', e => { const b = e.target.closest('[data-change]'); if (b) showChange(b.dataset.change, b); });
         wireSettings();
         $('view-security').addEventListener('click', e => {
