@@ -142,18 +142,20 @@
         .grid-md { display: grid; gap: 0 12px; }
         @media (min-width: 760px) { .grid-md { grid-template-columns: 1fr 1fr; } }
 
-        /* Buttons that narrow a list (counts inside); the row slides sideways when it doesn't fit */
-        .chips { display: flex; gap: 8px; overflow-x: auto; margin: 0 -16px 10px; padding: 2px 16px 4px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
-        .chips::-webkit-scrollbar { display: none; }
+        /* Buttons that narrow a list: a grid of small tiles like the home tiles, count on top, name below */
+        .chips { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0 0 12px; }
+        @media (min-width: 600px) { .chips { grid-template-columns: repeat(3, 1fr); } }
         .chips:empty { display: none; }
         .chip {
-            flex: none; display: flex; align-items: center; gap: 6px; padding: 7px 13px; border-radius: 20px; border: 1px solid var(--line);
-            background: var(--card2); color: var(--text); font-weight: 600; font-size: 14px; min-height: 38px; white-space: nowrap; cursor: pointer;
+            display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; gap: 4px; min-width: 0; min-height: 74px;
+            padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--card2); color: var(--text);
+            font-weight: 600; font-size: 14px; line-height: 1.25; text-align: left; cursor: pointer;
         }
-        .chip b { font-weight: 600; font-size: 12px; color: var(--muted); background: var(--bg); border-radius: 10px; padding: 0 7px; line-height: 20px; }
+        .chip:active { background: var(--line); }
+        .chip b { order: -1; font-size: 22px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
+        .chip.bad b { color: var(--err); }
         .chip[aria-pressed="true"] { background: var(--crown); color: #000; border-color: var(--crown); }
-        .chip[aria-pressed="true"] b { background: rgba(0, 0, 0, .15); color: #000; }
-        .chip.bad b { background: var(--err); color: #000; }
+        .chip[aria-pressed="true"] b { color: #000; }
         /* Alert folders: one per topic, tap to open */
         .folder { border: 1px solid var(--line); border-radius: 12px; margin-bottom: 8px; background: var(--card2); overflow: hidden; }
         .folder-h { width: 100%; display: flex; align-items: center; gap: 10px; padding: 13px 14px; min-height: 50px; background: none; border: 0; color: var(--text); font-weight: 600; text-align: left; cursor: pointer; }
