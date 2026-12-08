@@ -157,6 +157,7 @@
                 devices: devices.val() || {}, stats: stats.val() || {}, pluto: pluto.val() || {},
                 notify: notify.val(), phones: phones.val() || {} });
             if (auto !== true) shown = FIRST();
+            loadedOnce = true;
             fillFilters();
             render();
             status('Updated ' + new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) +
@@ -206,7 +207,8 @@
         $('sec-tab-count').textContent = open.length > 999 ? '999+' : String(open.length);
         $('sec-tab-count').hidden = !open.length;
         $('sec-tiles').innerHTML =
-            tile(open.length, openHigh ? 'Alerts not seen (' + openHigh + ' high)' : 'Alerts not seen', openHigh ? 'bad' : open.length ? 'warn' : '') +
+            tile(open.length, openHigh ? 'Alerts not seen (' + openHigh + ' high)' : 'Alerts not seen', openHigh ? 'bad' : open.length ? 'warn' : '')
+                .replace('<div class="tile', '<div data-open="alerts" role="button" tabindex="0" class="tile tap') +
             tile(n('signin'), 'Sign-ins') +
             tile(n('signin_failed'), 'Failed sign-ins', n('signin_failed') ? 'warn' : '') +
             tile(n('signin_refused'), 'Refused accounts', n('signin_refused') ? 'warn' : '') +
@@ -263,7 +265,13 @@
             $('sec-alerts').innerHTML = '<div class="empty">' + (visible.length ? 'Every alert has been marked as seen.' : data.alerts.length ? 'No alerts to show. The ones from the last 30 days are all of hidden kinds.' : 'No alerts in the last 30 days.') + '</div>';
             return;
         }
-        // One folder per topic. Closed until tapped, except while searching (then every folder with a match is open).
+        // One folder per topic. Closed until tapped, except while searching (then every folder with a match is open),
+        // and right after the Alerts tile was tapped (then every folder with an unseen alert is open).
+        if (openUnseenNext && loadedOnce) {
+            openUnseenNext = false;
+            openTopics.clear(); topicShown = {};
+            visible.filter(a => !data.acks[a.id]).forEach(a => openTopics.add(topicOf(a)));
+        }
         topicRows = {};
         rows.forEach(a => { const t = topicOf(a); (topicRows[t] = topicRows[t] || []).push(a); });
         $('sec-alerts').innerHTML = ALERT_TOPICS.map(([id, label]) => {
@@ -313,6 +321,8 @@
     const TOPIC_FIRST = 20;        // alerts shown in an open folder before "Show more"
     let topicRows = {};            // the alerts in each folder, as last drawn
     const openTopics = new Set();
+    let openUnseenNext = false;    // open every folder with an unseen alert at the next draw (set by ecSecurity.openUnseen)
+    let loadedOnce = false;
     let topicShown = {};
     function topicOf(a) {
         const t = AT.typeOf(a);
@@ -886,6 +896,8 @@
         hide() { clearInterval(timer); timer = null; },
         refreshSettings() { if ($('alert-sheet').open) renderSettings(); },
         refreshIfShown() { if (started && !$('view-security').hidden) load(true); },
+        // The Alerts tile, the "Alerts not seen" number or a notification was tapped: open every folder with an unseen alert
+        openUnseen() { openUnseenNext = true; if (started) renderAlerts(); },
         reset() {
             clearInterval(timer); timer = null;
             data = EMPTY();
