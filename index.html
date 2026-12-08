@@ -142,6 +142,26 @@
         .grid-md { display: grid; gap: 0 12px; }
         @media (min-width: 760px) { .grid-md { grid-template-columns: 1fr 1fr; } }
 
+        /* Home tiles: each tab opens on a grid of its sections; tapping one shows only that section */
+        .home { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
+        @media (min-width: 600px) { .home { grid-template-columns: repeat(3, 1fr); } }
+        .hb {
+            background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; min-height: 120px; min-width: 0;
+            display: flex; flex-direction: column; justify-content: space-between; gap: 10px; text-align: left; color: var(--text); cursor: pointer;
+        }
+        .hb:hover { border-color: var(--muted); }
+        .hb:active { background: var(--card2); }
+        .hb-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+        .hb svg { width: 26px; height: 26px; fill: var(--crown); flex: none; }
+        .hb-n { font-size: 26px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
+        .hb strong { display: block; font-family: var(--font-display); font-size: 21px; line-height: 1.15; }
+        .hb-sub { display: block; color: var(--muted); font-size: 13px; margin-top: 2px; }
+        .hb.bad { border-color: rgba(255, 107, 91, .6); } .hb.bad .hb-n, .hb .hb-sub .e { color: var(--err); }
+        .hb.warn .hb-n { color: var(--warn); }
+        .hb.wide { grid-column: 1 / -1; min-height: 0; flex-direction: row; align-items: center; justify-content: flex-start; gap: 14px; }
+        .backbar { display: flex; align-items: center; gap: 12px; margin: 0 0 12px; min-width: 0; }
+        .backbar h2 { font-family: var(--font-display); font-size: 24px; line-height: 1.1; margin: 0; min-width: 0; }
+
         /* Stat tiles */
         .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
         @media (min-width: 600px) { .tiles { grid-template-columns: repeat(3, 1fr); } }
@@ -352,21 +372,31 @@
             </div>
         </div>
 
-        <div class="tiles" id="totals"></div>
-
-        <section class="card" id="days-card">
-            <h2>Requests per day</h2>
-            <p class="sub">Every Google request, all APIs together.</p>
-            <div class="chart-box"><canvas id="days-chart" role="img" aria-label="Requests per day"></canvas></div>
-        </section>
-
-        <div class="grid-md">
+        <div class="home" id="usage-home"></div>
+        <div class="backbar" hidden><button class="btn-ghost small" type="button" data-back>‹ All sections</button><h2></h2></div>
+        <div class="group" data-group="overview" hidden>
+            <div class="tiles" id="totals"></div>
+            <section class="card" id="days-card">
+                <h2>Requests per day</h2>
+                <p class="sub">Every Google request, all APIs together.</p>
+                <div class="chart-box"><canvas id="days-chart" role="img" aria-label="Requests per day"></canvas></div>
+            </section>
+            <p class="note">
+                Counts come from the Route Planner and Route Watcher apps themselves, so they show which person
+                triggered each request. Your Google Cloud billing report is the authoritative total for what Google
+                charged. Address autocomplete is counted when a suggestion is picked, not per keystroke. Dates and
+                hours are the local time of the device that made the request.
+            </p>
+        </div>
+        <div class="group" data-group="people" hidden>
             <section class="card">
                 <h2>By person</h2>
                 <p class="sub">Who triggered the most requests. Highest first.</p>
                 <input class="find" type="search" id="people-q" placeholder="Search people…" aria-label="Search people" enterkeyhint="search" autocomplete="off">
                 <div id="people"></div>
             </section>
+        </div>
+        <div class="group" data-group="apis" hidden>
             <section class="card">
                 <h2>By API</h2>
                 <p class="sub">Which kind of Google request, with its busiest calls.</p>
@@ -374,19 +404,14 @@
                 <div id="apis"></div>
             </section>
         </div>
+        <div class="group" data-group="hours" hidden>
+            <section class="card">
+                <h2>Busiest hours</h2>
+                <p class="sub">All days in the range added together, by hour of the day.</p>
+                <div class="chart-box"><canvas id="hours-chart" role="img" aria-label="Requests by hour of the day"></canvas></div>
+            </section>
+        </div>
 
-        <section class="card">
-            <h2>Busiest hours</h2>
-            <p class="sub">All days in the range added together, by hour of the day.</p>
-            <div class="chart-box"><canvas id="hours-chart" role="img" aria-label="Requests by hour of the day"></canvas></div>
-        </section>
-
-        <p class="note">
-            Counts come from the Route Planner and Route Watcher apps themselves, so they show which person
-            triggered each request. Your Google Cloud billing report is the authoritative total for what Google
-            charged. Address autocomplete is counted when a suggestion is picked, not per keystroke. Dates and
-            hours are the local time of the device that made the request.
-        </p>
     </div>
 
     <div id="view-security" role="tabpanel" aria-labelledby="tab-security" hidden>
@@ -407,145 +432,153 @@
             <p class="status" id="sec-status" role="status"></p>
         </div>
         <div id="sec-health"></div>
-        <div class="tiles" id="sec-tiles"></div>
-
-        <section class="card">
-            <div class="card-head">
-                <div>
-                    <h2>Alerts</h2>
-                    <p class="sub">Things worth a look, from the last 30 days.</p>
+        <div class="home" id="sec-home"></div>
+        <div class="backbar" hidden><button class="btn-ghost small" type="button" data-back>‹ All sections</button><h2></h2></div>
+        <div class="group" data-group="alerts" hidden>
+            <section class="card">
+                <div class="card-head">
+                    <div>
+                        <h2>Alerts</h2>
+                        <p class="sub">Things worth a look, from the last 30 days.</p>
+                    </div>
                 </div>
-            </div>
-            <div class="alert-actions">
-                <label><input type="checkbox" id="sec-show-seen"> Show seen</label>
-                <button class="btn-ghost small" id="sec-ack-all" type="button">Mark all as seen</button>
-            </div>
-            <input class="find" type="search" id="sec-al-q" placeholder="Search alerts (seen ones too)…" aria-label="Search alerts" enterkeyhint="search" autocomplete="off">
-            <div id="sec-hidden-note"></div>
-            <div id="sec-alerts"></div>
-        </section>
-
-        <section class="card">
-            <h2>Sign-ins over time</h2>
-            <p class="sub">Every app together.</p>
-            <div class="chart-box"><canvas id="sec-signins-chart" role="img" aria-label="Sign-ins over time"></canvas></div>
-            <ul class="legend" aria-hidden="true">
-                <li><i style="background:var(--ok)"></i>Signed in</li>
-                <li><i style="background:var(--err)"></i>Failed or refused</li>
-            </ul>
-        </section>
-
-        <div class="grid-md">
-            <section class="card">
-                <h2>Database changes by area</h2>
-                <p class="sub">Most changed first.</p>
-                <input class="find" type="search" id="sec-areas-q" placeholder="Search areas…" aria-label="Search database areas" enterkeyhint="search" autocomplete="off">
-                <div id="sec-areas"></div>
-            </section>
-            <section class="card">
-                <h2>Most changes by</h2>
-                <p class="sub">Who changed the database most.</p>
-                <input class="find" type="search" id="sec-writers-q" placeholder="Search people…" aria-label="Search who made changes" enterkeyhint="search" autocomplete="off">
-                <div id="sec-top-writers"></div>
-            </section>
-            <section class="card">
-                <h2>Failed sign-ins by email</h2>
-                <p class="sub">Failed and refused, top 10.</p>
-                <input class="find" type="search" id="sec-email-q" placeholder="Search emails…" aria-label="Search failed sign-ins by email" enterkeyhint="search" autocomplete="off">
-                <div id="sec-top-email"></div>
-            </section>
-            <section class="card">
-                <h2>Failed sign-ins by IP</h2>
-                <p class="sub">Failed and refused, top 10.</p>
-                <input class="find" type="search" id="sec-ip-q" placeholder="Search IP addresses…" aria-label="Search failed sign-ins by IP" enterkeyhint="search" autocomplete="off">
-                <div id="sec-top-ip"></div>
+                <div class="alert-actions">
+                    <label><input type="checkbox" id="sec-show-seen"> Show seen</label>
+                    <button class="btn-ghost small" id="sec-ack-all" type="button">Mark all as seen</button>
+                </div>
+                <input class="find" type="search" id="sec-al-q" placeholder="Search alerts (seen ones too)…" aria-label="Search alerts" enterkeyhint="search" autocomplete="off">
+                <div id="sec-hidden-note"></div>
+                <div id="sec-alerts"></div>
             </section>
         </div>
-
-        <section class="card">
-            <h2>Sign-in activity</h2>
-            <p class="sub">Sign-ins, failed or refused sign-ins, new and deleted accounts, account changes, reset emails and SMS codes. Newest first.</p>
-            <div class="filters">
-                <select id="sec-ev-type" aria-label="Kind of activity">
-                    <option value="all">Everything but visits</option>
-                    <option value="problems">Only problems</option>
-                    <option value="signin">Signed in</option>
-                    <option value="signin_failed">Failed sign-ins</option>
-                    <option value="signin_refused">Refused accounts</option>
-                    <option value="signup">Sign-ups</option>
-                    <option value="user_created">Accounts created</option>
-                    <option value="user_deleted">Accounts deleted</option>
-                    <option value="account_changed">Accounts changed</option>
-                    <option value="email_sent">Emails sent</option>
-                    <option value="sms_sent">SMS codes sent</option>
-                    <option value="purchase">PlutoScan purchases</option>
-                    <option value="purchase_removed">PlutoScan paid access removed</option>
-                    <option value="course_denied">Turned away from the PlutoScan course</option>
-                    <option value="checkout">PlutoScan checkout steps</option>
-                    <option value="visit">PlutoScan visits</option>
-                    <option value="stripe_paid">Stripe payments</option>
-                    <option value="payment_failed">Stripe failed payments</option>
-                    <option value="checkout_expired">Stripe checkouts abandoned</option>
-                    <option value="refund">Stripe refunds</option>
-                    <option value="dispute">Stripe chargebacks</option>
-                    <option value="fraud_warning">Stripe fraud warnings</option>
-                </select>
-                <select id="sec-ev-app" aria-label="App"><option value="all">All apps</option></select>
-                <input class="full" type="search" id="sec-ev-q" placeholder="Search email, IP, phone, error…" aria-label="Search sign-in activity">
+        <div class="group" data-group="signins" hidden>
+            <section class="card">
+                <h2>Sign-in activity</h2>
+                <p class="sub">Sign-ins, failed or refused sign-ins, new and deleted accounts, account changes, reset emails and SMS codes. Newest first.</p>
+                <div class="filters">
+                    <select id="sec-ev-type" aria-label="Kind of activity">
+                        <option value="all">Everything but visits</option>
+                        <option value="problems">Only problems</option>
+                        <option value="signin">Signed in</option>
+                        <option value="signin_failed">Failed sign-ins</option>
+                        <option value="signin_refused">Refused accounts</option>
+                        <option value="signup">Sign-ups</option>
+                        <option value="user_created">Accounts created</option>
+                        <option value="user_deleted">Accounts deleted</option>
+                        <option value="account_changed">Accounts changed</option>
+                        <option value="email_sent">Emails sent</option>
+                        <option value="sms_sent">SMS codes sent</option>
+                        <option value="purchase">PlutoScan purchases</option>
+                        <option value="purchase_removed">PlutoScan paid access removed</option>
+                        <option value="course_denied">Turned away from the PlutoScan course</option>
+                        <option value="checkout">PlutoScan checkout steps</option>
+                        <option value="visit">PlutoScan visits</option>
+                        <option value="stripe_paid">Stripe payments</option>
+                        <option value="payment_failed">Stripe failed payments</option>
+                        <option value="checkout_expired">Stripe checkouts abandoned</option>
+                        <option value="refund">Stripe refunds</option>
+                        <option value="dispute">Stripe chargebacks</option>
+                        <option value="fraud_warning">Stripe fraud warnings</option>
+                    </select>
+                    <select id="sec-ev-app" aria-label="App"><option value="all">All apps</option></select>
+                    <input class="full" type="search" id="sec-ev-q" placeholder="Search email, IP, phone, error…" aria-label="Search sign-in activity">
+                </div>
+                <div id="sec-events"></div>
+            </section>
+            <div class="grid-md">
+                <section class="card">
+                    <h2>Failed sign-ins by email</h2>
+                    <p class="sub">Failed and refused, top 10.</p>
+                    <input class="find" type="search" id="sec-email-q" placeholder="Search emails…" aria-label="Search failed sign-ins by email" enterkeyhint="search" autocomplete="off">
+                    <div id="sec-top-email"></div>
+                </section>
+                <section class="card">
+                    <h2>Failed sign-ins by IP</h2>
+                    <p class="sub">Failed and refused, top 10.</p>
+                    <input class="find" type="search" id="sec-ip-q" placeholder="Search IP addresses…" aria-label="Search failed sign-ins by IP" enterkeyhint="search" autocomplete="off">
+                    <div id="sec-top-ip"></div>
+                </section>
             </div>
-            <div id="sec-events"></div>
-        </section>
-
-        <section class="card">
-            <h2>Database changes</h2>
-            <p class="sub">Every change to the watched parts of the database, with who made it. Tap Details for before and after.</p>
-            <div class="filters">
-                <select id="sec-ch-area" aria-label="Area"><option value="all">All areas</option></select>
-                <select id="sec-ch-action" aria-label="Action">
-                    <option value="all">Any action</option>
-                    <option value="created">Created</option>
-                    <option value="updated">Updated</option>
-                    <option value="deleted">Deleted</option>
-                </select>
-                <select class="full" id="sec-ch-by" aria-label="Made by">
-                    <option value="all">Made by anyone</option>
-                    <option value="app_user">Signed-in people</option>
-                    <option value="admin">Server or console</option>
-                    <option value="unauthenticated">Not signed in</option>
-                    <option value="stripe">Stripe (PlutoScan)</option>
-                    <option value="google">Google Cloud (PlutoScan)</option>
-                    <option value="check">Hourly Stripe check (PlutoScan)</option>
-                </select>
-                <input class="full" type="search" id="sec-ch-q" placeholder="Search record, person, field or value…" aria-label="Search database changes">
+        </div>
+        <div class="group" data-group="changes" hidden>
+            <section class="card">
+                <h2>Database changes</h2>
+                <p class="sub">Every change to the watched parts of the database, with who made it. Tap Details for before and after.</p>
+                <div class="filters">
+                    <select id="sec-ch-area" aria-label="Area"><option value="all">All areas</option></select>
+                    <select id="sec-ch-action" aria-label="Action">
+                        <option value="all">Any action</option>
+                        <option value="created">Created</option>
+                        <option value="updated">Updated</option>
+                        <option value="deleted">Deleted</option>
+                    </select>
+                    <select class="full" id="sec-ch-by" aria-label="Made by">
+                        <option value="all">Made by anyone</option>
+                        <option value="app_user">Signed-in people</option>
+                        <option value="admin">Server or console</option>
+                        <option value="unauthenticated">Not signed in</option>
+                        <option value="stripe">Stripe (PlutoScan)</option>
+                        <option value="google">Google Cloud (PlutoScan)</option>
+                        <option value="check">Hourly Stripe check (PlutoScan)</option>
+                    </select>
+                    <input class="full" type="search" id="sec-ch-q" placeholder="Search record, person, field or value…" aria-label="Search database changes">
+                </div>
+                <div id="sec-changes"></div>
+            </section>
+            <div class="grid-md">
+                <section class="card">
+                    <h2>Database changes by area</h2>
+                    <p class="sub">Most changed first.</p>
+                    <input class="find" type="search" id="sec-areas-q" placeholder="Search areas…" aria-label="Search database areas" enterkeyhint="search" autocomplete="off">
+                    <div id="sec-areas"></div>
+                </section>
+                <section class="card">
+                    <h2>Most changes by</h2>
+                    <p class="sub">Who changed the database most.</p>
+                    <input class="find" type="search" id="sec-writers-q" placeholder="Search people…" aria-label="Search who made changes" enterkeyhint="search" autocomplete="off">
+                    <div id="sec-top-writers"></div>
+                </section>
             </div>
-            <div id="sec-changes"></div>
-        </section>
+        </div>
+        <div class="group" data-group="accounts" hidden>
+            <section class="card">
+                <h2>Accounts</h2>
+                <p class="sub">Every sign-in account in Firebase, checked every 30 minutes. Pick PlutoScan to see its accounts and who has paid.</p>
+                <div class="filters">
+                    <select class="full" id="sec-acc-kind" aria-label="Kind of account">
+                        <option value="all">All E&amp;C accounts</option>
+                        <option value="staff">Staff (@ec.com)</option>
+                        <option value="customers">Everyone else</option>
+                        <option value="disabled">Disabled</option>
+                        <option value="pluto">PlutoScan accounts</option>
+                        <option value="pluto_paid">PlutoScan, paid</option>
+                        <option value="pluto_unpaid">PlutoScan, not paid</option>
+                    </select>
+                    <input class="full" type="search" id="sec-acc-q" placeholder="Search email, phone, uid…" aria-label="Search accounts">
+                </div>
+                <div id="sec-accounts"></div>
+            </section>
+        </div>
+        <div class="group" data-group="overview" hidden>
+            <div class="tiles" id="sec-tiles"></div>
+            <section class="card">
+                <h2>Sign-ins over time</h2>
+                <p class="sub">Every app together.</p>
+                <div class="chart-box"><canvas id="sec-signins-chart" role="img" aria-label="Sign-ins over time"></canvas></div>
+                <ul class="legend" aria-hidden="true">
+                    <li><i style="background:var(--ok)"></i>Signed in</li>
+                    <li><i style="background:var(--err)"></i>Failed or refused</li>
+                </ul>
+            </section>
+            <p class="note">
+                Written by the security functions in this repo (see the README). Sign-ins, new accounts, emails and SMS
+                codes are recorded by Firebase itself. Failed and refused sign-ins are sent by each app, so a person
+                calling Firebase directly can skip them; Identity Platform's own logs in Google Cloud are the backup.
+                Very busy data (live driver positions, API counters, the apps' own history logs) is not watched, to keep
+                costs down. Entries are kept for 90 days, alerts for a year.
+            </p>
+        </div>
 
-        <section class="card">
-            <h2>Accounts</h2>
-            <p class="sub">Every sign-in account in Firebase, checked every 30 minutes. Pick PlutoScan to see its accounts and who has paid.</p>
-            <div class="filters">
-                <select class="full" id="sec-acc-kind" aria-label="Kind of account">
-                    <option value="all">All E&amp;C accounts</option>
-                    <option value="staff">Staff (@ec.com)</option>
-                    <option value="customers">Everyone else</option>
-                    <option value="disabled">Disabled</option>
-                    <option value="pluto">PlutoScan accounts</option>
-                    <option value="pluto_paid">PlutoScan, paid</option>
-                    <option value="pluto_unpaid">PlutoScan, not paid</option>
-                </select>
-                <input class="full" type="search" id="sec-acc-q" placeholder="Search email, phone, uid…" aria-label="Search accounts">
-            </div>
-            <div id="sec-accounts"></div>
-        </section>
-
-        <p class="note">
-            Written by the security functions in this repo (see the README). Sign-ins, new accounts, emails and SMS
-            codes are recorded by Firebase itself. Failed and refused sign-ins are sent by each app, so a person
-            calling Firebase directly can skip them; Identity Platform's own logs in Google Cloud are the backup.
-            Very busy data (live driver positions, API counters, the apps' own history logs) is not watched, to keep
-            costs down. Entries are kept for 90 days, alerts for a year.
-        </p>
     </div>
     </main>
 </div>
@@ -778,21 +811,81 @@
         $('login').style.display = 'none';
         $('app').style.display = 'block';
         setRange('7');
-        showView(location.hash === '#security' ? 'security' : 'usage');
+        const p = placeFromHash();
+        showView(p.view, p.section, false);
         loadAlertCount();
         setupPush();
     });
 
-    // ===== SECTIONS =====
-    function showView(view) {
+    // ===== TABS AND SECTIONS =====
+    // Each tab opens on its home tiles (#usage-home, #sec-home). A tile opens one section (a .group) and
+    // "All sections", the phone's back button or tapping the tab again goes back. The address shows where
+    // you are (#security/changes), so back works and a reload stays put.
+    const SECTIONS = {
+        usage:    { overview: 'Overview', people: 'By person', apis: 'By API', hours: 'Busiest hours' },
+        security: { alerts: 'Alerts', signins: 'Sign-ins', changes: 'Database changes', accounts: 'Accounts', overview: 'Overview' }
+    };
+    const ICONS = {
+        overview: '<path d="M3 13h8V3H3v10Zm0 8h8v-6H3v6Zm10 0h8V11h-8v10Zm0-18v6h8V3h-8Z"/>',
+        alerts: '<path d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22Zm7-6V11a7 7 0 0 0-5.5-6.84V3.5a1.5 1.5 0 0 0-3 0v.66A7 7 0 0 0 5 11v5l-2 2v1h18v-1l-2-2Z"/>',
+        signins: '<path d="M10 17l5-5-5-5v3H3v4h7v3Zm9-14h-8v2h8v14h-8v2h8a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2Z"/>',
+        changes: '<path d="M12 3C7 3 4 4.8 4 7v10c0 2.2 3 4 8 4s8-1.8 8-4V7c0-2.2-3-4-8-4Zm0 2c3.9 0 6 1.3 6 2s-2.1 2-6 2-6-1.3-6-2 2.1-2 6-2Zm0 14c-3.9 0-6-1.3-6-2v-2.3c1.5.8 3.6 1.3 6 1.3s4.5-.5 6-1.3V17c0 .7-2.1 2-6 2Zm0-5c-3.9 0-6-1.3-6-2V9.7C7.5 10.5 9.6 11 12 11s4.5-.5 6-1.3V12c0 .7-2.1 2-6 2Z"/>',
+        accounts: '<path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm0 2c-4 0-8 2-8 5v1h16v-1c0-3-4-5-8-5Z"/>',
+        people: '<path d="M16 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm-8 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm0 2c-2.7 0-7 1.3-7 4v2h14v-2c0-2.7-4.3-4-7-4Zm8 0c-.3 0-.7 0-1.1.1A4.2 4.2 0 0 1 17 17v2h6v-2c0-2.7-4.3-4-7-4Z"/>',
+        apis: '<path d="M8.7 16.6 4.1 12l4.6-4.6L7.3 6l-6 6 6 6 1.4-1.4Zm6.6 0 4.6-4.6-4.6-4.6L16.7 6l6 6-6 6-1.4-1.4Z"/>',
+        hours: '<path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16Zm.5-13H11v6l5.2 3.2.8-1.3-4.5-2.7V7Z"/>'
+    };
+    // One home tile. value: a number or short text (may be empty). subHtml: already escaped. tone: bad | warn. wide: full row.
+    function homeTile(section, title, value, subHtml, tone, wide) {
+        return '<button type="button" class="hb' + (tone ? ' ' + tone : '') + (wide ? ' wide' : '') + '" data-open="' + section + '">' +
+            '<span class="hb-top"><svg viewBox="0 0 24 24" aria-hidden="true">' + ICONS[section] + '</svg>' +
+            (wide ? '' : '<span class="hb-n">' + (typeof value === 'number' ? compact(value) : esc(value)) + '</span>') + '</span>' +
+            '<span><strong>' + esc(title) + '</strong><span class="hb-sub">' + subHtml + '</span></span></button>';
+    }
+    let place = { view: null, section: null };
+    let pushedSection = false;   // opened by a tap here, so "All sections" can just go back
+    function placeFromHash() {
+        const [v, sec] = location.hash.replace(/^#/, '').split('/');
+        const view = v === 'security' ? 'security' : 'usage';
+        return { view, section: SECTIONS[view][sec] ? sec : null };
+    }
+    function showPlace(view, section) {
+        const changedView = view !== place.view;
+        place = { view, section };
         document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.view === view)));
-        $('view-usage').hidden = view !== 'usage';
-        $('view-security').hidden = view !== 'security';
-        if (view === 'security') ecSecurity.show(); else ecSecurity.hide();
-        history.replaceState(null, '', view === 'security' ? '#security' : location.pathname + location.search);
+        ['usage', 'security'].forEach(v => {
+            const panel = $('view-' + v);
+            panel.hidden = v !== view;
+            const sec = v === view ? section : null;
+            panel.querySelector('.home').hidden = !!sec;
+            panel.querySelector('.backbar').hidden = !sec;
+            if (sec) panel.querySelector('.backbar h2').textContent = SECTIONS[v][sec];
+            panel.querySelectorAll('.group').forEach(g => { g.hidden = g.dataset.group !== sec; });
+        });
+        if (changedView) { if (view === 'security') ecSecurity.show(); else ecSecurity.hide(); }
         window.scrollTo(0, 0);
     }
-    document.querySelector('.tabs').addEventListener('click', e => { const b = e.target.closest('button'); if (b) showView(b.dataset.view); });
+    // push: add a step to the history (opening a section), so the back button comes back here
+    function showView(view, section, push) {
+        section = section && SECTIONS[view][section] ? section : null;
+        const url = view === 'security' ? '#security' + (section ? '/' + section : '') : (section ? '#usage/' + section : location.pathname + location.search);
+        if (push) history.pushState(null, '', url); else history.replaceState(null, '', url);
+        pushedSection = !!(push && section);
+        showPlace(view, section);
+    }
+    window.addEventListener('popstate', () => { const p = placeFromHash(); pushedSection = false; showPlace(p.view, p.section); });
+    document.querySelector('.tabs').addEventListener('click', e => {
+        const b = e.target.closest('button'); if (!b) return;
+        // Tapping the tab you are on goes back to its home tiles
+        showView(b.dataset.view, null, false);
+    });
+    document.addEventListener('click', e => {
+        const open = e.target.closest('[data-open]');
+        if (open) { showView(place.view, open.dataset.open, true); return; }
+        if (e.target.closest('[data-back]')) {
+            if (pushedSection) history.back(); else showView(place.view, null, false);
+        }
+    });
 
     // Number of alerts not yet seen, on the Security tab (the last 30 days, as on the tab itself)
     function loadAlertCount() {
@@ -851,11 +944,11 @@
             Push.addListener('registrationError', () => { ecPush.state = 'error'; ecSecurity.refreshSettings(); });
             // An alert arriving while the app is open: Android doesn't show it, so the page does
             Push.addListener('pushNotificationReceived', n => {
-                toast(n.title || 'Security alert', n.body, () => showView('security'));
+                toast(n.title || 'Security alert', n.body, () => showView('security', 'alerts', true));
                 loadAlertCount();
                 ecSecurity.refreshIfShown();
             });
-            Push.addListener('pushNotificationActionPerformed', () => showView('security'));
+            Push.addListener('pushNotificationActionPerformed', () => showView('security', 'alerts', true));
         }
         try {
             await Push.createChannel({ id: ALERT_CHANNEL, name: 'Security alerts', description: 'The alerts ticked in Security > Alerts.',
@@ -1040,8 +1133,17 @@
         // By hour of the day
         const byHour = new Array(24).fill(0);
         rows.forEach(r => { if (r.hour >= 0 && r.hour < 24) byHour[r.hour] += r.ok + r.err; });
-        columnChart('hours-chart', byHour.map((_, h) => (h % 12 === 0 ? 12 : h % 12) + (h < 12 ? 'a' : 'p')),
+        const hourLabel = h => (h % 12 === 0 ? 12 : h % 12) + (h < 12 ? 'a' : 'p');
+        columnChart('hours-chart', byHour.map((_, h) => hourLabel(h)),
             [{ label: 'Requests', data: byHour, color: '#E8E400' }], charts);
+
+        // Home tiles
+        const peak = byHour.indexOf(Math.max(...byHour));
+        $('usage-home').innerHTML =
+            homeTile('overview', 'Overview', all, errs ? '<span class="e">' + fmt(errs) + ' refused or failed</span>' : 'Totals and requests per day') +
+            homeTile('people', 'By person', people.length, people[0] ? 'Most: ' + esc(userName(people[0].key)) : 'No one yet') +
+            homeTile('apis', 'By API', fams.length, fams[0] ? 'Busiest: ' + esc(familyLabel(fams[0].key)) : 'None yet') +
+            homeTile('hours', 'Busiest hours', all ? hourLabel(peak) : '—', all ? 'Busiest hour of the day' : 'No requests yet');
     }
 
     // By person and By API, each narrowed by its own search box
