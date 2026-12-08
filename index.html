@@ -219,6 +219,14 @@
         .rank li.dig:active { background: var(--card2); }
         .dig-arrow { color: var(--crown); font-weight: 700; }
         .rank-sub .e { color: var(--err); }
+        /* Exact times (one person) */
+        .calls { list-style: none; margin: 0; padding: 0; }
+        .calls li { display: flex; gap: 12px; align-items: baseline; padding: 8px 0; border-top: 1px solid var(--line); }
+        .calls li:first-child { border-top: 0; padding-top: 2px; }
+        .calls .t { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--muted); font-size: 13px; min-width: 92px; }
+        .calls .c { min-width: 0; flex: 1; }
+        .calls .c small { display: block; color: var(--muted); font-size: 12px; }
+        .calls .day { display: block; padding: 12px 0 4px; border-top: 0; font-weight: 700; font-size: 13px; color: var(--crown); }
 
         /* ---------- Security ---------- */
         .pill { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; font-weight: 600; border: 1px solid currentColor; white-space: nowrap; line-height: 18px; }
@@ -424,6 +432,21 @@
                 <p class="sub">Who triggered the most requests. Highest first.</p>
                 <input class="find" type="search" id="people-q" placeholder="Search people…" aria-label="Search people" enterkeyhint="search" autocomplete="off">
                 <div id="people"></div>
+            </section>
+        </div>
+        <div class="group" data-group="person" hidden>
+            <div class="tiles" id="person-tiles"></div>
+            <section class="card">
+                <h2>Hour by hour</h2>
+                <p class="sub">Each hour this person made requests, newest first. Tap Show more for older hours.</p>
+                <input class="find" type="search" id="person-hours-q" placeholder="Search hours or calls…" aria-label="Search hours" enterkeyhint="search" autocomplete="off">
+                <div id="person-hours"></div>
+            </section>
+            <section class="card">
+                <h2>Exact times</h2>
+                <p class="sub">Every request with the exact time it was made, newest first. Kept for 30 days.</p>
+                <input class="find" type="search" id="person-calls-q" placeholder="Search calls…" aria-label="Search exact times" enterkeyhint="search" autocomplete="off">
+                <div id="person-calls"></div>
             </section>
         </div>
         <div class="group" data-group="apis" hidden>
@@ -716,6 +739,8 @@
     let names = {};        // uid -> username
     let range = { from: null, to: null };
     const charts = {};
+    let personUid = null;  // the person open on the Person page
+    try { personUid = sessionStorage.getItem('ecPersonUid'); } catch (e) {}
 
     // ===== HELPERS =====
     const $ = id => document.getElementById(id);
@@ -765,8 +790,10 @@
         const extra = !searching && list.length > RANK_FIRST + 2 ? list.length - RANK_FIRST : 0; // one or two extra rows aren't worth a button
         return '<ol class="rank">' + list.map((r, i) =>
             // r.dig: tapping the row opens the matching log (security.js, "TAP TO DIG IN")
-            '<li class="' + (extra && i >= RANK_FIRST ? 'rank-extra' : '') + (r.dig ? ' dig' : '') + '"' + (extra && i >= RANK_FIRST ? ' hidden' : '') +
-                (r.dig ? ' data-dig="' + esc(JSON.stringify(r.dig)) + '" role="button" tabindex="0"' : '') + '><div class="rank-top"><span class="rank-name">' + esc(r.name) + (r.dig ? ' <span class="dig-arrow" aria-hidden="true">›</span>' : '') + '</span><span class="rank-val">' + fmt(r.value) + '</span></div>' +
+            // r.person: tapping the row opens that person's hour-by-hour page (Usage tab)
+            '<li class="' + (extra && i >= RANK_FIRST ? 'rank-extra' : '') + (r.dig || r.person ? ' dig' : '') + '"' + (extra && i >= RANK_FIRST ? ' hidden' : '') +
+                (r.dig ? ' data-dig="' + esc(JSON.stringify(r.dig)) + '" role="button" tabindex="0"' : '') +
+                (r.person ? ' data-person="' + esc(r.person) + '" role="button" tabindex="0"' : '') + '><div class="rank-top"><span class="rank-name">' + esc(r.name) + (r.dig || r.person ? ' <span class="dig-arrow" aria-hidden="true">›</span>' : '') + '</span><span class="rank-val">' + fmt(r.value) + '</span></div>' +
             '<div class="bar' + (r.bad ? ' bad' : '') + '"><i style="width:' + (r.value / max * 100).toFixed(1) + '%"></i></div>' +
             (r.sub ? '<div class="rank-sub">' + r.sub + '</div>' : '') + '</li>').join('') + '</ol>' +
             (extra > 0 ? '<div class="more"><button class="btn-ghost" type="button" data-rank-toggle data-extra="' + extra + '" aria-expanded="false">Show more ▾ <span class="more-n">(' + fmt(extra) + ' more)</span></button></div>' : '');
@@ -816,6 +843,7 @@
         showView(p.view, p.section, false);
         loadAlertCount();
         setupPush();
+        cleanOldCalls();
     });
 
     // ===== TABS AND SECTIONS =====
@@ -823,7 +851,7 @@
     // "All sections", the phone's back button or tapping the tab again goes back. The address shows where
     // you are (#security/changes), so back works and a reload stays put.
     const SECTIONS = {
-        usage:    { overview: 'Overview', people: 'By person', apis: 'By API', hours: 'Busiest hours' },
+        usage:    { overview: 'Overview', people: 'By person', apis: 'By API', hours: 'Busiest hours', person: 'Person' },
         security: { alerts: 'Alerts', signins: 'Sign-ins', changes: 'Database changes', accounts: 'Accounts', overview: 'Overview' }
     };
     const ICONS = {
@@ -860,12 +888,13 @@
             const sec = v === view ? section : null;
             panel.querySelector('.home').hidden = !!sec;
             panel.querySelector('.backbar').hidden = !sec;
-            if (sec) panel.querySelector('.backbar h2').textContent = SECTIONS[v][sec];
+            if (sec) panel.querySelector('.backbar h2').textContent = sec === 'person' && personUid ? userName(personUid) : SECTIONS[v][sec];
             // A card whose heading is the same as the section name doesn't repeat it
             panel.querySelectorAll('.group .card h2').forEach(h => { h.hidden = !!sec && h.textContent.trim() === SECTIONS[v][sec]; });
             panel.querySelectorAll('.group').forEach(g => { g.hidden = g.dataset.group !== sec; });
         });
         if (changedView) { if (view === 'security') ecSecurity.show(); else ecSecurity.hide(); }
+        if (view === 'usage' && section === 'person') renderPerson();
         window.scrollTo(0, 0);
     }
     // push: add a step to the history (opening a section), so the back button comes back here
@@ -891,7 +920,8 @@
         const open = e.target.closest('[data-open]');
         if (open) { showView(open.closest('#view-security') ? 'security' : place.view, open.dataset.open, true); return; }
         if (e.target.closest('[data-back]')) {
-            if (pushedSection) history.back(); else showView(place.view, null, false);
+            // A person's page goes back to "By person"; other sections go back to the tiles
+            if (pushedSection) history.back(); else showView(place.view, place.section === 'person' ? 'people' : null, false);
         }
     });
 
@@ -1081,6 +1111,7 @@
                 });
             });
             fillUserFilter();
+            calls.key = ''; // Refresh reloads the exact times too
             setStatus('Updated ' + new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }));
             render();
         } catch (err) {
@@ -1128,6 +1159,7 @@
 
         renderPeople(rows, people);
         renderApis(rows, fams);
+        if (place.view === 'usage' && place.section === 'person') renderPerson();
 
         // Per day (only when the range has more than one day)
         const days = daysBetween(range.from, range.to);
@@ -1162,7 +1194,7 @@
         $('people').innerHTML = rankList(people.map(p => {
             const mine = rows.filter(r => r.uid === p.key);
             const fams = sums(mine, r => familyOf(r.api));
-            return { name: userName(p.key), value: p.n, find: [p.key, fams.map(t => familyLabel(t.key)).join(' '), mine.map(r => r.app).join(' ')].join(' '),
+            return { name: userName(p.key), value: p.n, person: p.key, find: [p.key, fams.map(t => familyLabel(t.key)).join(' '), mine.map(r => r.app).join(' ')].join(' '),
                 sub: esc(fams.slice(0, 3).map(t => familyLabel(t.key) + ' ' + fmt(t.n)).join(' · ')) + (p.err ? ' · <span class="e">' + fmt(p.err) + ' failed</span>' : '') };
         }), NO_REQUESTS, 0, searchWords($('people-q').value));
     }
@@ -1178,6 +1210,135 @@
     }
     $('people-q').addEventListener('input', () => renderPeople());
     $('apis-q').addEventListener('input', () => renderApis());
+
+    // ===== ONE PERSON: HOUR BY HOUR AND EXACT TIMES =====
+    // Tap a person on "By person". Hour by hour comes from the counters already loaded (developer/api_usage).
+    // Exact times come from developer/api_calls/{day}/{id} = { uid, app, api, ok, at }, which Route Planner and
+    // Route Watcher add for each request; this page deletes days older than CALL_KEEP_DAYS (cleanOldCalls).
+    const CALL_KEEP_DAYS = 30;
+    const APP_NAMES = { planner: 'Route Planner', watcher: 'Route Watcher' };
+    const hourWord = h => (h % 12 === 0 ? 12 : h % 12) + (h < 12 ? ' AM' : ' PM');
+    function dayWord(day) {
+        const today = new Date(), y = new Date(); y.setDate(y.getDate() - 1);
+        if (day === ymd(today)) return 'Today';
+        if (day === ymd(y)) return 'Yesterday';
+        const d = parseYmd(day);
+        return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + (d.getFullYear() !== today.getFullYear() ? ', ' + d.getFullYear() : '');
+    }
+    function openPerson(uid) {
+        personUid = uid;
+        try { sessionStorage.setItem('ecPersonUid', uid); } catch (e) {}
+        $('person-hours-q').value = ''; $('person-calls-q').value = '';
+        showView('usage', 'person', true);
+    }
+    document.addEventListener('click', e => {
+        const row = e.target.closest('[data-person]'); if (!row || e.target.closest('[data-rank-toggle]')) return;
+        openPerson(row.dataset.person);
+    });
+    document.addEventListener('keydown', e => {
+        if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[data-person]')) { e.preventDefault(); e.target.click(); }
+    });
+    function personRows() {
+        const app = $('app-filter').value;
+        return records.filter(r => r.uid === personUid && (app === 'all' || r.app === app));
+    }
+    function renderPerson() {
+        if (!personUid) { showView('usage', 'people', false); return; }
+        $('view-usage').querySelector('.backbar h2').textContent = userName(personUid);
+        const rows = personRows();
+        const all = rows.reduce((s, r) => s + r.ok + r.err, 0), errs = rows.reduce((s, r) => s + r.err, 0);
+        const byHour = sums(rows, r => r.date + ' ' + pad(r.hour));
+        const peak = sums(rows, r => r.hour)[0];
+        $('person-tiles').innerHTML = tile(all, 'Requests') + tile(errs, 'Refused or failed', errs ? 'warn' : '') +
+            tile(peak ? hourWord(Number(peak.key)) : '—', 'Their busiest hour', '', true) + tile(byHour.length, 'Hours with requests');
+        renderPersonHours(rows);
+        renderPersonCalls();
+        loadPersonCalls();
+    }
+    function renderPersonHours(rows) {
+        rows = rows || personRows();
+        // Newest hour first (not the busiest), so it reads like a timeline
+        const hours = sums(rows, r => r.date + ' ' + pad(r.hour)).sort((a, b) => b.key.localeCompare(a.key));
+        $('person-hours').innerHTML = rankList(hours.map(h => {
+            const [day, hh] = h.key.split(' ');
+            const calls = sums(rows.filter(r => r.date === day && pad(r.hour) === hh), r => r.api);
+            const label = dayWord(day) + ', ' + hourWord(Number(hh));
+            return { name: label, value: h.n,
+                find: day + ' ' + calls.map(c => callLabel(c.key) + ' ' + c.key + ' ' + familyLabel(familyOf(c.key))).join(' '),
+                sub: esc(calls.slice(0, 3).map(c => callLabel(c.key) + ' ' + fmt(c.n)).join(' · ')) + (calls.length > 3 ? ' · +' + (calls.length - 3) + ' more' : '') +
+                    (h.err ? ' · <span class="e">' + fmt(h.err) + ' failed</span>' : '') };
+        }), 'No requests from this person in this range.', 0, searchWords($('person-hours-q').value));
+    }
+    $('person-hours-q').addEventListener('input', () => renderPersonHours());
+
+    // Exact times: one read per day in the range (only the last CALL_KEEP_DAYS days exist), only this person's entries
+    let calls = { key: '', list: null, error: '' };   // list: [{ at, app, api, ok }], newest first
+    let callsShown = 20;
+    function callDays() {
+        const oldest = new Date(); oldest.setDate(oldest.getDate() - CALL_KEEP_DAYS);
+        return daysBetween(range.from, range.to).filter(d => d >= ymd(oldest));
+    }
+    async function loadPersonCalls(force) {
+        const days = callDays();
+        const key = personUid + '|' + days.join(',');
+        if (!force && calls.key === key) return;
+        calls = { key, list: null, error: '' };
+        callsShown = 20;
+        renderPersonCalls();
+        try {
+            const snaps = await Promise.all(days.map(d => db.ref('developer/api_calls/' + d).orderByChild('uid').equalTo(personUid).once('value')));
+            if (calls.key !== key) return; // another person or range was opened meanwhile
+            const list = [];
+            snaps.forEach(s => s.forEach(c => { const v = c.val() || {}; if (typeof v.at === 'number') list.push({ at: v.at, app: v.app, api: String(v.api || ''), ok: v.ok !== false }); }));
+            calls.list = list.sort((a, b) => b.at - a.at);
+        } catch (err) {
+            if (calls.key !== key) return;
+            console.warn('Exact times not loaded', err);
+            calls.error = err && err.code === 'PERMISSION_DENIED' ? 'The database refused the read. Check the api_calls rule.' : 'Could not load exact times: ' + (err && err.message || err);
+        }
+        renderPersonCalls();
+    }
+    function renderPersonCalls() {
+        const box = $('person-calls');
+        if (!callDays().length) { box.innerHTML = '<div class="empty">Exact times are kept for ' + CALL_KEEP_DAYS + ' days. Pick a range that includes the last ' + CALL_KEEP_DAYS + ' days.</div>'; return; }
+        if (calls.error) { box.innerHTML = '<div class="empty">' + esc(calls.error) + '</div>'; return; }
+        if (!calls.list) { box.innerHTML = '<div class="empty">Loading…</div>'; return; }
+        const app = $('app-filter').value, words = searchWords($('person-calls-q').value);
+        const list = calls.list.filter(c => (app === 'all' || c.app === app) &&
+            hasWords(words, [callLabel(c.api), c.api, familyLabel(familyOf(c.api)), APP_NAMES[c.app] || c.app, c.ok ? 'ok' : 'failed', dayWord(ymd(new Date(c.at)))]));
+        if (!calls.list.length) { box.innerHTML = '<div class="empty">No exact times for this person in this range yet. They start once the new Route Planner and Route Watcher are out.</div>'; return; }
+        if (!list.length) { box.innerHTML = '<div class="empty">Nothing here matches your search.</div>'; return; }
+        let lastDay = '', html = '';
+        list.slice(0, callsShown).forEach(c => {
+            const d = new Date(c.at), day = ymd(d);
+            if (day !== lastDay) { html += '<li class="day">' + esc(dayWord(day)) + '</li>'; lastDay = day; }
+            html += '<li><span class="t">' + esc(d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', second: '2-digit' })) + '</span>' +
+                '<span class="c">' + esc(callLabel(c.api)) + (c.ok ? '' : ' <span class="pill bad">failed</span>') +
+                '<small>' + esc((APP_NAMES[c.app] || c.app) + ' · ' + familyLabel(familyOf(c.api))) + '</small></span></li>';
+        });
+        const left = list.length - callsShown;
+        box.innerHTML = '<ol class="calls">' + html + '</ol>' + (left > 0 || callsShown > 20 ? '<div class="more">' +
+            (left > 0 ? '<button class="btn-ghost" type="button" data-calls="more">Show more <span class="more-n">(' + fmt(left) + ' more)</span></button>' : '') +
+            (callsShown > 20 ? '<button class="btn-ghost" type="button" data-calls="less">Show less</button>' : '') + '</div>' : '');
+    }
+    $('person-calls').addEventListener('click', e => {
+        const b = e.target.closest('[data-calls]'); if (!b) return;
+        callsShown = b.dataset.calls === 'more' ? callsShown + 20 : 20;
+        renderPersonCalls();
+    });
+    $('person-calls-q').addEventListener('input', () => { callsShown = 20; renderPersonCalls(); });
+
+    // Deletes exact-time days older than CALL_KEEP_DAYS, once a day when this page opens. The rules let only
+    // this admin account delete, and only whole days. (The hourly counters in api_usage are kept.)
+    function cleanOldCalls() {
+        const today = ymd(new Date());
+        try { if (localStorage.getItem('ecApiCallsCleaned') === today) return; } catch (e) {}
+        const gone = {};
+        for (let i = CALL_KEEP_DAYS + 1; i <= CALL_KEEP_DAYS + 90; i++) { const d = new Date(); d.setDate(d.getDate() - i); gone[ymd(d)] = null; }
+        db.ref('developer/api_calls').update(gone)
+            .then(() => { try { localStorage.setItem('ecApiCallsCleaned', today); } catch (e) {} })
+            .catch(err => console.warn('Old exact times not cleared', err && err.message));
+    }
 
     // ===== CHARTS =====
     // Simple column charts: one colour per series, thin bars, a light grid, a tooltip on tap.

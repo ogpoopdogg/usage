@@ -4,7 +4,7 @@
 // Firebase, Google Fonts and Chart.js (other domains) are never touched.
 
 const CACHE_PREFIX = 'ec-api-usage-';
-const CACHE = CACHE_PREFIX + 'v12';
+const CACHE = CACHE_PREFIX + 'v13';
 const PRECACHE = ['./', './security.js', './functions/alert-types.js', './manifest.json', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (event) => {
