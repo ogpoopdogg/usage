@@ -260,19 +260,72 @@
             $('sec-alerts').innerHTML = '<div class="empty">' + (visible.length ? 'Every alert has been marked as seen.' : data.alerts.length ? 'No alerts to show. The ones from the last 30 days are all of hidden kinds.' : 'No alerts in the last 30 days.') + '</div>';
             return;
         }
-        const tone = { high: 'bad', medium: 'warn', low: 'info' };
-        $('sec-alerts').innerHTML = rows.slice(0, shown.alerts).map(a => {
-            const t = AT.typeOf(a), label = AT.TYPES[t].label;
-            return '<div class="alert' + (data.acks[a.id] ? ' seen' : '') + '">' +
-                '<div class="alert-top">' +
-                    '<div class="alert-body">' + pill(a.level || 'low', tone[a.level] || 'info') + '<strong>' + esc(a.title) + '</strong><span>' + esc(a.detail) + '</span>' +
-                    '<small>' + esc(whenOf(a)) + ' · ' + esc(label) + (AT.wantsPush(a, data.notify) ? '' : ' · no notification') + '</small></div>' +
-                    (data.acks[a.id] ? '<span class="seen-mark">Seen</span>'
-                        : '<button class="btn-ghost small" type="button" data-ack="' + esc(a.id) + '">Seen</button>') +
-                '</div>' + kindRow(a, t, label) +
+        // One folder per topic. Closed until tapped, except while searching (then every folder with a match is open).
+        topicRows = {};
+        rows.forEach(a => { const t = topicOf(a); (topicRows[t] = topicRows[t] || []).push(a); });
+        $('sec-alerts').innerHTML = ALERT_TOPICS.map(([id, label]) => {
+            const mine = topicRows[id];
+            if (!mine) return '';
+            const open = !!words.length || openTopics.has(id);
+            const unseen = mine.filter(a => !data.acks[a.id]);
+            const high = unseen.filter(a => a.level === 'high').length;
+            const limit = topicShown[id] || TOPIC_FIRST;
+            return '<div class="folder' + (open ? ' open' : '') + '">' +
+                '<button type="button" class="folder-h" data-topic="' + id + '" aria-expanded="' + open + '"><span class="t">' + esc(label) + '</span>' +
+                    (high ? '<span class="hi">' + fmt(high) + ' high</span>' : '') + '<span class="c">' + fmt(mine.length) + '</span><span class="arr" aria-hidden="true">' + (open ? '▾' : '▸') + '</span></button>' +
+                (open ? '<div class="folder-b">' + mine.slice(0, limit).map(alertCard).join('') +
+                    (mine.length > limit ? '<div class="more"><button class="btn-ghost" type="button" data-topic-more="' + id + '">Show more ▾ <span class="more-n">(' + fmt(mine.length - limit) + ' more)</span></button></div>' : '') +
+                    (unseen.length > 1 ? '<div class="folder-foot"><button class="btn-ghost small" type="button" data-topic-ack="' + id + '">Mark these ' + fmt(unseen.length) + ' as seen</button></div>' : '') +
+                '</div>' : '') +
             '</div>';
-        }).join('') + more('alerts', rows.length);
+        }).join('');
     }
+
+    // One alert, with its Seen button and the switch that hides its kind
+    function alertCard(a) {
+        const tone = { high: 'bad', medium: 'warn', low: 'info' };
+        const t = AT.typeOf(a), label = AT.TYPES[t].label;
+        return '<div class="alert' + (data.acks[a.id] ? ' seen' : '') + '">' +
+            '<div class="alert-top">' +
+                '<div class="alert-body">' + pill(a.level || 'low', tone[a.level] || 'info') + '<strong>' + esc(a.title) + '</strong><span>' + esc(a.detail) + '</span>' +
+                '<small>' + esc(whenOf(a)) + ' · ' + esc(label) + (AT.wantsPush(a, data.notify) ? '' : ' · no notification') + '</small></div>' +
+                (data.acks[a.id] ? '<span class="seen-mark">Seen</span>'
+                    : '<button class="btn-ghost small" type="button" data-ack="' + esc(a.id) + '">Seen</button>') +
+            '</div>' + kindRow(a, t, label) +
+        '</div>';
+    }
+
+    // The topic folders of the alert list. A kind not listed goes in "Watchers and other"; every PlutoScan kind goes in PlutoScan.
+    const ALERT_TOPICS = [
+        ['signins', 'Sign-ins and accounts', ['failed_signins', 'refused', 'new_staff', 'account_deleted', 'account_changed', 'new_device', 'reset_blocked',
+            'signin_guessing', 'new_account', 'night_signin', 'new_network', 'report_flood']],
+        ['data', 'Data changes and deletes', ['access_change', 'settings_change', 'no_signin_change', 'nonstaff_change', 'large_delete', 'many_deletes',
+            'injection', 'locked_area_write', 'download_spike']],
+        ['timeclock', 'Time clock', ['tc_punch_changed', 'tc_shift_deleted']],
+        ['backups', 'Backups', ['backup_failed', 'backup_vault_failed']],
+        ['cloud', 'Cloud, GitHub and rules', ['rules_changed', 'cloud_access', 'cloud_functions', 'budget', 'github_access', 'github_push', 'github_site', 'ingest_key']],
+        ['pluto', 'PlutoScan', []],
+        ['watchers', 'Watchers and other', []]
+    ];
+    const TOPIC_FIRST = 10;        // alerts shown in an open folder before "Show more"
+    let topicRows = {};            // the alerts in each folder, as last drawn
+    const openTopics = new Set();
+    let topicShown = {};
+    function topicOf(a) {
+        const t = AT.typeOf(a);
+        if (AT.TYPES[t] && AT.TYPES[t].group === 'pluto') return 'pluto';
+        const f = ALERT_TOPICS.find(x => x[2].includes(t));
+        return f ? f[0] : 'watchers';
+    }
+
+    // A row of buttons that narrows a list. items: [{ v, label, n, bad }]; a button with nothing in it is left out unless picked.
+    function chipRow(name, items, current) {
+        return items.filter(i => i.n || i.v === current || i.v === 'all').map(i =>
+            '<button type="button" class="chip' + (i.bad && i.n ? ' bad' : '') + '" data-chip="' + name + '" data-v="' + esc(i.v) + '" aria-pressed="' + (i.v === current) + '">' +
+            esc(i.label) + ' <b>' + fmt(i.n) + '</b></button>').join('');
+    }
+    let evKind = 'all', chArea = 'all', accKind = 'all';
+
 
     // The switch at the bottom of each alert: turning it off hides every alert of that kind.
     function kindRow(a, t, label) {
@@ -375,8 +428,6 @@
     function fillFilters() {
         const apps = Array.from(new Set(data.events.map(e => e.app).filter(Boolean))).sort();
         fillSelect('sec-ev-app', apps.map(a => [a, a]), 'All apps');
-        const areas = Array.from(new Set(data.changes.map(c => c.area).filter(Boolean))).sort();
-        fillSelect('sec-ch-area', areas.map(a => [a, a]), 'All areas');
     }
     function fillSelect(id, options, allLabel) {
         const sel = $(id);
@@ -386,15 +437,28 @@
         sel.value = options.some(o => o[0] === keep) ? keep : 'all';
     }
 
+    // The buttons above Sign-in activity: [value, label, test, red count]
+    const PLUTO_EVENTS = ['purchase', 'purchase_removed', 'course_denied', 'checkout', 'stripe_paid', 'payment_failed', 'checkout_expired', 'refund', 'dispute', 'dispute_closed', 'fraud_warning'];
+    const EV_KINDS = [
+        // Visits are many and rarely interesting, so only their own button shows them.
+        ['all', 'All', e => e.type !== 'visit'],
+        ['problems', 'Problems', e => !e.ok, true],
+        ['signin', 'Signed in', e => e.type === 'signin'],
+        ['accounts', 'Accounts made, changed or deleted', e => ['signup', 'user_created', 'user_deleted', 'account_changed'].includes(e.type)],
+        ['messages', 'Emails and SMS', e => e.type === 'email_sent' || e.type === 'sms_sent'],
+        ['pluto', 'PlutoScan and Stripe', e => PLUTO_EVENTS.includes(e.type)],
+        ['visit', 'PlutoScan visits', e => e.type === 'visit']
+    ];
     function renderEvents() {
-        const type = $('sec-ev-type').value, app = $('sec-ev-app').value;
+        const app = $('sec-ev-app').value;
         const words = searchWords($('sec-ev-q').value);
-        const rows = data.events.filter(e =>
-            // Visits are many and rarely interesting, so only their own filter shows them.
-            (type === 'all' ? e.type !== 'visit' : type === 'problems' ? !e.ok : e.type === type) &&
+        const base = data.events.filter(e =>
             (app === 'all' || e.app === app) &&
             hasWords(words, [e.email, e.claimedEmail, e.ip, e.uid, e.phone, e.code, e.reason, e.ua, deviceName(e.ua), e.app, typeLabel(e.type),
                 e.action, e.method, e.provider, e.emailType, e.smsType, e.step, e.amount, e.page, e.referrer, e.changes, whenOf(e)]));
+        const kind = EV_KINDS.find(k => k[0] === evKind) || EV_KINDS[0];
+        $('sec-ev-chips').innerHTML = chipRow('ev', EV_KINDS.map(k => ({ v: k[0], label: k[1], n: base.filter(k[2]).length, bad: k[3] })), kind[0]);
+        const rows = base.filter(kind[2]);
         if (!rows.length) { $('sec-events').innerHTML = '<div class="empty">No sign-in activity matches.</div>'; return; }
         const detail = e => {
             const bits = [];
@@ -442,13 +506,19 @@
 
     // ----- database changes -----
     function renderChanges() {
-        const area = $('sec-ch-area').value, action = $('sec-ch-action').value, by = $('sec-ch-by').value;
+        const action = $('sec-ch-action').value, by = $('sec-ch-by').value;
         const words = searchWords($('sec-ch-q').value);
-        const rows = data.changes.filter(c =>
-            (area === 'all' || c.area === area) && (action === 'all' || c.action === action) &&
+        const base = data.changes.filter(c =>
+            (action === 'all' || c.action === action) &&
             (by === 'all' || (c.by && c.by.type === by)) &&
             hasWords(words, [c.path, c.area, c.action, who(c.by), c.by && c.by.uid, whenOf(c),
                 (c.fields || []).map(f => [f.f, f.b, f.a])]));
+        // One button per area, busiest first
+        const areaN = {};
+        base.forEach(c => { areaN[c.area] = (areaN[c.area] || 0) + 1; });
+        $('sec-ch-chips').innerHTML = chipRow('ch', [{ v: 'all', label: 'All areas', n: base.length }]
+            .concat(Object.keys(areaN).sort((x, y) => areaN[y] - areaN[x] || x.localeCompare(y)).map(a => ({ v: a, label: a, n: areaN[a] }))), chArea);
+        const rows = base.filter(c => chArea === 'all' || c.area === chArea);
         if (!rows.length) { $('sec-changes').innerHTML = '<div class="empty">No database changes match.</div>'; return; }
         const tone = { created: 'ok', updated: 'info', deleted: 'bad' };
         $('sec-changes').innerHTML = '<ul class="items">' +
@@ -488,9 +558,26 @@
     }
 
     // ----- accounts -----
+    function accountMatches(a, words) {
+        return hasWords(words, [a.email, a.phone, a.uid, a.providers, a.disabled ? 'disabled' : '', /@ec\.com$/.test(a.email || '') ? 'staff' : '',
+            Object.values(data.devices[a.uid] || {}).map(d => d.name || deviceName(d.ua))]);
+    }
     function renderAccounts() {
         const words = searchWords($('sec-acc-q').value);
-        const kind = $('sec-acc-kind').value;
+        const kind = accKind;
+        // The buttons: how many accounts of each kind match the search
+        const staffOf = a => /@ec\.com$/.test(a.email || '');
+        const ecMatch = Object.keys(data.census).map(uid => Object.assign({ uid }, data.census[uid])).filter(a => accountMatches(a, words));
+        const plMatch = Object.keys(data.pluto).map(uid => Object.assign({ uid }, data.pluto[uid])).filter(a => hasWords(words, [a.email, a.uid, a.providers, a.paid ? 'paid' : 'not paid']));
+        $('sec-acc-chips').innerHTML = chipRow('acc', [
+            { v: 'all', label: 'All E&C', n: ecMatch.length },
+            { v: 'staff', label: 'Staff', n: ecMatch.filter(staffOf).length },
+            { v: 'customers', label: 'Everyone else', n: ecMatch.filter(a => !staffOf(a)).length },
+            { v: 'disabled', label: 'Disabled', n: ecMatch.filter(a => a.disabled).length, bad: true },
+            { v: 'pluto', label: 'PlutoScan', n: plMatch.length },
+            { v: 'pluto_paid', label: 'PlutoScan paid', n: plMatch.filter(a => a.paid).length },
+            { v: 'pluto_unpaid', label: 'PlutoScan not paid', n: plMatch.filter(a => !a.paid).length }
+        ], kind);
         if (kind === 'pluto' || kind === 'pluto_paid' || kind === 'pluto_unpaid') { renderPlutoAccounts(kind, words); return; }
         const uids = Object.keys(data.census);
         if (!uids.length) {
@@ -501,8 +588,7 @@
             .filter(a => {
                 const staff = /@ec\.com$/.test(a.email || '');
                 return (kind === 'all' || (kind === 'staff' && staff) || (kind === 'customers' && !staff) || (kind === 'disabled' && a.disabled)) &&
-                    hasWords(words, [a.email, a.phone, a.uid, a.providers, a.disabled ? 'disabled' : '', staff ? 'staff' : '',
-                        Object.values(data.devices[a.uid] || {}).map(d => d.name || deviceName(d.ua))]);
+                    accountMatches(a, words);
             })
             .sort((a, b) => (Date.parse(b.lastSignIn) || 0) - (Date.parse(a.lastSignIn) || 0));
         const date = s => (s && Date.parse(s) ? when(Date.parse(s)) : '');
@@ -717,8 +803,14 @@
         $('sec-show-seen').addEventListener('change', () => { shown.alerts = FIRST_SHOW; renderAlerts(); });
         $('sec-ack-all').addEventListener('click', () => ack(visibleAlerts().filter(a => !data.acks[a.id]).map(a => a.id)));
         $('sec-alerts').addEventListener('click', e => {
-            const b = e.target.closest('[data-ack], [data-hide-yes], [data-hide-no]'); if (!b) return;
-            if (b.dataset.ack) ack([b.dataset.ack]);
+            const b = e.target.closest('[data-ack], [data-hide-yes], [data-hide-no], [data-topic], [data-topic-more], [data-topic-ack]'); if (!b) return;
+            if (b.dataset.topic) {
+                const t = b.dataset.topic;
+                if (openTopics.has(t)) openTopics.delete(t); else { openTopics.add(t); topicShown[t] = TOPIC_FIRST; }
+                renderAlerts();
+            } else if (b.dataset.topicMore) { topicShown[b.dataset.topicMore] = (topicShown[b.dataset.topicMore] || TOPIC_FIRST) + SHOW_STEP; renderAlerts(); }
+            else if (b.dataset.topicAck) ack((topicRows[b.dataset.topicAck] || []).filter(a => !data.acks[a.id]).map(a => a.id));
+            else if (b.dataset.ack) ack([b.dataset.ack]);
             else if (b.dataset.hideYes) setHidden(b.dataset.hideYes, true);
             else { askHide = null; renderAlerts(); }
         });
@@ -733,11 +825,18 @@
             if (b.dataset.unhide) setHidden(b.dataset.unhide, false);
             else openSettings().then(() => { const h = $('hidden-kinds-head'); if (h) h.scrollIntoView({ block: 'start' }); });
         });
-        ['sec-ev-type', 'sec-ev-app'].forEach(id => $(id).addEventListener('change', () => { shown.events = FIRST_SHOW; renderEvents(); }));
+        $('sec-ev-app').addEventListener('change', () => { shown.events = FIRST_SHOW; renderEvents(); });
         $('sec-ev-q').addEventListener('input', () => { shown.events = FIRST_SHOW; renderEvents(); });
-        ['sec-ch-area', 'sec-ch-action', 'sec-ch-by'].forEach(id => $(id).addEventListener('change', () => { shown.changes = FIRST_SHOW; renderChanges(); }));
+        ['sec-ch-action', 'sec-ch-by'].forEach(id => $(id).addEventListener('change', () => { shown.changes = FIRST_SHOW; renderChanges(); }));
         $('sec-ch-q').addEventListener('input', () => { shown.changes = FIRST_SHOW; renderChanges(); });
-        $('sec-acc-kind').addEventListener('change', renderAccounts);
+        // The button rows above Sign-in activity, Database changes and Accounts
+        $('view-security').addEventListener('click', e => {
+            const b = e.target.closest('[data-chip]'); if (!b) return;
+            const v = b.dataset.v;
+            if (b.dataset.chip === 'ev') { evKind = v; shown.events = FIRST_SHOW; renderEvents(); }
+            else if (b.dataset.chip === 'ch') { chArea = v; shown.changes = FIRST_SHOW; renderChanges(); }
+            else { accKind = v; renderAccounts(); }
+        });
         $('sec-acc-q').addEventListener('input', renderAccounts);
         $('sec-al-q').addEventListener('input', () => { shown.alerts = FIRST_SHOW; renderAlerts(); });
         $('sec-areas-q').addEventListener('input', renderAreas);
