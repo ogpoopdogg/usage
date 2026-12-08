@@ -4,7 +4,7 @@
 // writes acks/{alertId} (an alert marked as seen), notify (which alerts send a phone notification,
 // and which kinds are hidden from the alert list: types.hide_<type>, see functions/alert-types.js),
 // push_test (the test button) and, in the Android app, push_tokens (index.html, setupPush).
-// Uses $, esc, fmt, tile, rankList, searchWords, hasWords, columnChart, db, TS, ecPush and ADMIN_EMAIL from index.html,
+// Uses $, esc, fmt, tile, homeTile, rankList, searchWords, hasWords, columnChart, db, TS, ecPush and ADMIN_EMAIL from index.html,
 // and EC_ALERT_TYPES from functions/alert-types.js.
 
 (function () {
@@ -213,6 +213,28 @@
                 ? tile(n('purchase'), 'PlutoScan purchases') +
                   tile(Object.values(data.pluto).filter(a => a && a.paid).length, 'PlutoScan paid (of ' + fmt(Object.keys(data.pluto).length) + ')')
                 : '');
+        renderHome();
+    }
+
+    // The home tiles of the Security tab, with the main number of each section
+    function renderHome() {
+        const open = visibleAlerts().filter(a => !data.acks[a.id]);
+        const high = open.filter(a => a.level === 'high').length;
+        const signins = data.events.filter(e => e.type === 'signin').length;
+        const bad = data.events.filter(e => e.type === 'signin_failed' || e.type === 'signin_refused').length;
+        const deletes = data.changes.filter(c => c.action === 'deleted').length;
+        const accounts = Object.values(data.census);
+        const staff = accounts.filter(a => /@ec\.com$/.test((a && a.email) || '')).length;
+        const inRange = ' in ' + rangeLabel();
+        $('sec-home').innerHTML =
+            homeTile('alerts', 'Alerts', open.length,
+                open.length ? fmt(open.length) + ' not seen' + (high ? ', <span class="e">' + fmt(high) + ' high</span>' : '') : 'All seen', high ? 'bad' : open.length ? 'warn' : '') +
+            homeTile('signins', 'Sign-ins', signins,
+                bad ? '<span class="e">' + fmt(bad) + ' failed or refused</span>' + inRange : 'None failed' + inRange) +
+            homeTile('changes', 'Database changes', data.changes.length,
+                (deletes ? '<span class="e">' + fmt(deletes) + ' deleted</span>' : 'Nothing deleted') + inRange) +
+            homeTile('accounts', 'Accounts', accounts.length, accounts.length ? fmt(staff) + ' staff' : 'Fills in within 30 minutes') +
+            homeTile('overview', 'Overview', '', 'All the totals and the sign-in chart', '', true);
     }
 
     // Alerts of kinds that aren't hidden. Hidden kinds are still saved; they just don't show.
