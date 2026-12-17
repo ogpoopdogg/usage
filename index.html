@@ -289,6 +289,18 @@
         .fields dt { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; color: var(--muted); }
         .fields dd { margin: 2px 0 0; }
         .fields .was { color: var(--muted); text-decoration: line-through; }
+        /* ---------- Cleanup tab ---------- */
+        .cl-note { color: var(--muted); font-size: 13px; margin: 10px 0 0; }
+        .cl-group h2 .count { font-size: 15px; color: var(--muted); font-weight: 400; margin-left: 6px; }
+        .cl-item { border-top: 1px solid var(--line); padding: 12px 0; }
+        .cl-item:first-of-type { border-top: 0; }
+        .cl-path { font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace; font-size: 13.5px; color: var(--crown); word-break: break-all; margin: 0 0 4px; }
+        .cl-reason { margin: 0 0 8px; font-size: 14px; }
+        .cl-meta { color: var(--muted); font-size: 12.5px; margin: 0 0 8px; }
+        .cl-item pre { margin: 0 0 8px; padding: 10px; background: var(--card2); border: 1px solid var(--line); border-radius: 8px; overflow: auto; font-size: 12.5px; line-height: 1.35; white-space: pre; }
+        .cl-item pre.cl-look { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; }
+        .cl-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+        .cl-btns a { text-decoration: none; display: inline-flex; align-items: center; }
         .change-detail pre { margin: 0; padding: 10px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; max-height: 300px; overflow: auto; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 
         /* Alerts settings (full-screen sheet on a phone) */
@@ -378,6 +390,7 @@
             <nav class="tabs" role="tablist" aria-label="Sections">
                 <button type="button" role="tab" id="tab-usage" aria-controls="view-usage" aria-selected="true" data-view="usage">API usage</button>
                 <button type="button" role="tab" id="tab-security" aria-controls="view-security" aria-selected="false" data-view="security">Security<span class="count" id="sec-tab-count" hidden></span></button>
+                <button type="button" role="tab" id="tab-cleanup" aria-controls="view-cleanup" aria-selected="false" data-view="cleanup">Cleanup</button>
             </nav>
         </div>
     </header>
@@ -601,6 +614,24 @@
             </p>
         </div>
 
+    </div>
+    <div id="view-cleanup" role="tabpanel" aria-labelledby="tab-cleanup" hidden>
+        <div class="home" hidden></div>
+        <div class="backbar" hidden><h2></h2></div>
+        <section class="card">
+            <div class="card-head">
+                <div>
+                    <h2>Database cleanup</h2>
+                    <p class="sub">Finds data that looks left over or unused. <strong>Find only:</strong> this never changes or deletes anything. Each item shows exactly where it is, so you can look at it and delete it yourself in the Firebase console.</p>
+                </div>
+            </div>
+            <div class="row-btns">
+                <button class="btn-accent grow" id="cl-scan" type="button">Scan now</button>
+            </div>
+            <p class="status" id="cl-status" role="status"></p>
+            <p class="cl-note">Never listed: time clock, Request Pickup, Route Planner's route history and the security log. A finding is a guess from the apps' code, so check each one (tap <em>Look</em>) before you delete it.</p>
+        </section>
+        <div id="cl-list"></div>
     </div>
     </main>
 </div>
@@ -852,7 +883,8 @@
     // you are (#security/changes), so back works and a reload stays put.
     const SECTIONS = {
         usage:    { overview: 'Overview', people: 'By person', apis: 'By API', hours: 'Busiest hours', person: 'Person' },
-        security: { alerts: 'Alerts', signins: 'Sign-ins', changes: 'Database changes', accounts: 'Accounts', overview: 'Overview' }
+        security: { alerts: 'Alerts', signins: 'Sign-ins', changes: 'Database changes', accounts: 'Accounts', overview: 'Overview' },
+        cleanup:  {}
     };
     const ICONS = {
         overview: '<path d="M3 13h8V3H3v10Zm0 8h8v-6H3v6Zm10 0h8V11h-8v10Zm0-18v6h8V3h-8Z"/>',
@@ -875,14 +907,14 @@
     let pushedSection = false;   // opened by a tap here, so "All sections" can just go back
     function placeFromHash() {
         const [v, sec] = location.hash.replace(/^#/, '').split('/');
-        const view = v === 'security' ? 'security' : 'usage';
+        const view = v === 'security' || v === 'cleanup' ? v : 'usage';
         return { view, section: SECTIONS[view][sec] ? sec : null };
     }
     function showPlace(view, section) {
         const changedView = view !== place.view;
         place = { view, section };
         document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.view === view)));
-        ['usage', 'security'].forEach(v => {
+        ['usage', 'security', 'cleanup'].forEach(v => {
             const panel = $('view-' + v);
             panel.hidden = v !== view;
             const sec = v === view ? section : null;
@@ -900,7 +932,7 @@
     // push: add a step to the history (opening a section), so the back button comes back here
     function showView(view, section, push) {
         section = section && SECTIONS[view][section] ? section : null;
-        const url = view === 'security' ? '#security' + (section ? '/' + section : '') : (section ? '#usage/' + section : location.pathname + location.search);
+        const url = view === 'security' ? '#security' + (section ? '/' + section : '') : view === 'cleanup' ? '#cleanup' : (section ? '#usage/' + section : location.pathname + location.search);
         if (push) history.pushState(null, '', url); else history.replaceState(null, '', url);
         pushedSection = !!(push && section);
         showPlace(view, section);
@@ -1385,6 +1417,8 @@
     }
 </script>
 <script src="security.js"></script>
+<script src="functions/cleanup.js"></script>
+<script src="cleanup-tab.js"></script>
 
 <button id="install-btn" type="button" hidden>Install now</button>
 

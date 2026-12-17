@@ -1,4 +1,4 @@
-// Copies the web app (index.html, security.js, the alert list and icons) into www/ for the Capacitor
+// Copies the web app (index.html, security.js, the cleanup tab, the alert list and icons) into www/ for the Capacitor
 // app, and adds the Capacitor runtime so the page can reach native plugins (push notifications).
 // The root index.html stays a plain web page that also works in a browser.
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -7,7 +7,7 @@ const OUT = 'www';
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT + '/functions', { recursive: true });
 
-for (const f of ['security.js', 'manifest.json', 'icon-192.png', 'icon-512.png', 'functions/alert-types.js']) {
+for (const f of ['security.js', 'cleanup-tab.js', 'functions/cleanup.js', 'manifest.json', 'icon-192.png', 'icon-512.png', 'functions/alert-types.js']) {
   if (!existsSync(f)) throw new Error(f + ' is missing');
   cpSync(f, `${OUT}/${f}`);
 }

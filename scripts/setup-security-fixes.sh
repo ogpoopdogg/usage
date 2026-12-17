@@ -72,7 +72,7 @@ BATCHES=(
   "auditMasterConfig auditNicknames auditSessions auditRoutePlanner auditTcEmployees auditTcSettings auditTcShifts auditTcRequests auditTcVanReports auditTcVans"
   "auditTcOilPlan auditTcVehicleClaims auditGarage auditDispatchContacts auditDispatchSettings auditDevNotes auditLoginRefusals auditCanaryWatch"
   "auditUserOrders auditAddressLookupDelivery auditDeliveryLookup auditOldDrivers auditOldDriverLocations auditOldCommandTokens auditOldGeofences auditOldZones auditOldSchedules"
-  "auditSignInReport auditIngest"
+  "auditSignInReport auditIngest auditCleanupScan"
 )
 for b in "${BATCHES[@]}"; do
   ONLY=$(for f in $b; do printf 'functions:audit:%s,' "$f"; done); ONLY=${ONLY%,}
