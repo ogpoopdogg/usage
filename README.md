@@ -178,6 +178,33 @@ From the blind-spot review on 2026-11-04 (the fixes Justin picked). Run `scripts
 
 The database rules change also removes celeste@ec.com as an admin (she has no account) and limits `users/<uid>` to what Request Pickup saves (`company_id`, `theme`, `profile` with `name` and `phone`). The time clock change (timeclock repository) makes the admin panel the only way to make a new @ec.com sign-in.
 
+## Cleanup tab (find only)
+
+**Cleanup → Scan now** lists data in the database that looks left over or unused, such as Route Planner's contact list for a name nobody signs in with (`developer/route_planner/contact_lists/shel`). It **never changes or deletes anything**: each item shows its full path, a folder-tree picture of where it sits (with its neighbours), an **Open in console** link and a **Look** button with what is inside, so you can delete it yourself in the Firebase console. The Security tab then logs that delete like any other.
+
+How it decides, and its limits (the rules are in `functions/cleanup.js`):
+
+| Group | What it means |
+| --- | --- |
+| Leftovers for a name nobody has | Saved under a driver's sign-in name (Route Planner contact lists, latest and unfinished routes, Route Helper's per-driver data, Route Planner's driver settings, roles) that matches no sign-in account and no time clock employee |
+| Left from a deleted account | Saved under an account id that has no sign-in account now (staff, dispatch phones, Garage personal, API usage names, Route Watcher sessions and preferences, Dispatch read marks) |
+| No app uses this | A name at the top of the database, in `developer/`, `developer/route_planner/` or `dispatch_settings/` that none of the 11 apps' code uses |
+| Old area that should be empty | Data in an area from a retired app (drivers, jobs, driver_secrets and so on) |
+| Not used by your 11 apps | In the rules but used by none of the 11 apps (it may belong to another app) |
+| Old rule still in the rules | A retired area that is empty but still has a section in the database rules |
+
+- Firebase doesn't record which data is read, so a finding is a guess from the apps' code. Look before you delete. A name for someone on leave who has no account, for example, would show up.
+- When an app starts using a new area, add it to `KNOWN` in `functions/cleanup.js`, or it will be listed as unused.
+- **Never listed or looked inside:** all time clock data, all Request Pickup data (requests, companies, join codes, customer accounts, messages, numbers, calendar, config, old orders), Route Planner's route history and the whole security log. `PROTECTED` in `functions/cleanup.js`, with a test.
+- Only justin@ec.com can run a scan (`auditCleanupScan` checks the sign-in token). A scan reads child names only, plus up to 80 small looks inside findings.
+
+Deploy it once, in Cloud Shell:
+
+```
+cd usage && git pull && cd functions && npm ci && cd ..
+npx firebase-tools deploy --only functions:audit:auditCleanupScan --project eandccourier-36fcc
+```
+
 ## Running cost
 
 Phone notifications run one short function per alert (`auditAlertPush`), and sending through Firebase Cloud Messaging is free. Each watched change runs one function, so busy areas (time clock punches, jobs) cost the most. The line under the range buttons shows how many times the watchers ran on the latest day, and `security_log/stats` keeps a count per watcher per day. Compare with the Cloud Functions line in the Firebase usage and billing page. Every function is set to 256 MiB of memory to keep each run cheap.

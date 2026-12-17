@@ -41,6 +41,10 @@
      (see backup.js), because Firebase's own automated backups got stuck. A failure raises a
      high alert.
 
+   Cleanup (find only)
+   - auditCleanupScan: the Cleanup tab's Scan now button. Lists data that looks left over (see
+     cleanup.js). Reads only; it writes and deletes nothing.
+
    This is its own Firebase "codebase" (see ../firebase.json), so deploying it never touches
    the time clock's or the dispatch app's functions in the same project. */
 'use strict';
@@ -63,6 +67,7 @@ const L = require('./lib');
 const AT = require('./alert-types');
 const BK = require('./backup');
 const W = require('./watch');
+const CL = require('./cleanup');
 
 admin.initializeApp();
 
@@ -894,3 +899,101 @@ exports.auditNotifyChange = onValueWritten({ ref: '/' + LOG + '/notify', region:
   }
   await tally('auditNotifyChange', at);
 });
+
+// ---------------------------------------------------------------- database cleanup (find only)
+
+// The Cleanup tab's "Scan now" button (see cleanup.js). FIND ONLY: this reads the database and
+// answers the page; it writes nothing and deletes nothing, anywhere. Only justin@ec.com may run it.
+// Reads child names only ("shallow"), plus a small look inside each finding, so a scan downloads
+// little. Protected areas (time clock, Request Pickup, route history, security log) are never
+// listed or looked inside.
+const CLEANUP_PREVIEW = 3000;      // characters of each finding shown in Look
+const CLEANUP_MAX_LOOKS = 80;      // findings looked inside per scan
+const CLEANUP_BIG = 200;           // more children than this: list names only, don't download it
+
+/** Child names of a path (REST shallow read; the admin token reads past the rules). null = nothing there. */
+async function shallowKeys(dbUrl, path) {
+  const segs = path.split('/').filter(Boolean).map(encodeURIComponent).join('/');
+  const r = await fetch(dbUrl + '/' + segs + '.json?shallow=true', { headers: { Authorization: 'Bearer ' + await googleToken() } });
+  if (!r.ok) throw new Error('read ' + (path || '/') + ': HTTP ' + r.status);
+  const v = await r.json();
+  if (v === null) return null;
+  return typeof v === 'object' ? Object.keys(v) : [];
+}
+
+/** Top-level section names in the rules text (which may hold // and block comments). */
+function ruleTopKeys(text) {
+  try {
+    const clean = String(text).replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+    const rules = JSON.parse(clean).rules || {};
+    return Object.keys(rules).filter((k) => !k.startsWith('.') && !k.startsWith('$'));
+  } catch (e) {
+    return null;
+  }
+}
+
+async function allAccounts() {
+  const uids = [], emails = [];
+  let page;
+  do {
+    page = await admin.auth().listUsers(1000, page && page.pageToken);
+    for (const u of page.users) { uids.push(u.uid); if (u.email) emails.push(u.email.toLowerCase()); }
+  } while (page.pageToken);
+  return { uids, emails };
+}
+
+exports.auditCleanupScan = onRequest(
+  { region: REGION, memory: MEMORY, invoker: 'public', cors: true, maxInstances: 2, timeoutSeconds: 120 },
+  async (req, res) => {
+    if (req.method !== 'POST') { res.status(405).end(); return; }
+    let token;
+    try {
+      const raw = Buffer.isBuffer(req.rawBody) ? req.rawBody.toString('utf8') : typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {});
+      token = await admin.auth().verifyIdToken(String(JSON.parse(raw).idToken || ''));
+    } catch (e) { res.status(401).json({ error: 'Not signed in.' }); return; }
+    if (String(token.email || '').toLowerCase() !== 'justin@ec.com') { res.status(403).json({ error: 'Only justin@ec.com can run a scan.' }); return; }
+    const at = Date.now();
+    try {
+      const dbUrl = db().ref().toString().replace(/\/$/, '');
+      const paths = CL.shallowPaths();
+      const [lists, accounts, employeeKeys, rulesText] = await Promise.all([
+        Promise.all(paths.map((p) => shallowKeys(dbUrl, p))),
+        allAccounts(),
+        shallowKeys(dbUrl, 'timeclock/employees'),      // names only, never shown
+        readRules().catch(() => null)
+      ]);
+      const shallow = {};
+      paths.forEach((p, i) => { shallow[p] = lists[i]; });
+      const ruleKeys = rulesText ? ruleTopKeys(rulesText) : null;
+      const found = CL.findings({ shallow, uids: accounts.uids, emails: accounts.emails, employeeKeys: employeeKeys || [], ruleKeys: ruleKeys || [] });
+
+      // A look inside each finding (not the rule-only ones, which have no data)
+      let looked = 0;
+      for (const f of found) {
+        if (f.group === 'rule' || CL.isProtected(f.path)) continue;
+        if (looked++ >= CLEANUP_MAX_LOOKS) break;
+        try {
+          const children = await shallowKeys(dbUrl, f.path);
+          f.children = children ? children.length : 0;
+          if (children && children.length > CLEANUP_BIG) {
+            f.preview = 'Too big to show here (' + children.length + ' entries). First names: ' + children.slice(0, 20).join(', ');
+            continue;
+          }
+          const v = (await db().ref(f.path).once('value')).val();
+          const json = JSON.stringify(v, null, 1);
+          f.bytes = Buffer.byteLength(JSON.stringify(v) || '');
+          f.preview = json && json.length > CLEANUP_PREVIEW ? json.slice(0, CLEANUP_PREVIEW) + '\n… (cut, ' + json.length + ' characters in all)' : json;
+        } catch (e) {
+          f.preview = 'Could not look inside: ' + (e.message || e);
+        }
+      }
+      res.status(200).json({
+        at, findings: found,
+        checked: { accounts: accounts.uids.length, names: CL.knownNames(accounts.emails, employeeKeys).size, places: paths.length, rules: ruleKeys !== null }
+      });
+    } catch (e) {
+      logger.error('Cleanup scan failed', e);
+      res.status(500).json({ error: 'Scan failed: ' + (e.message || e) });
+    }
+  }
+);
