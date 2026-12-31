@@ -694,6 +694,48 @@ exports.auditRulesCheck = onSchedule({ schedule: 'every 10 minutes', region: REG
   await tally('auditRulesCheck', at);
 });
 
+const WHO_PAGES = 15;  // Cloud Logging pages (1000 entries each) read per hour; the API allows 60 reads a minute
+
+/** Who downloaded what between start and end, from Google's database read log (see watch.js).
+ * status: 'ok', 'none' (no entries: the Data Read log is probably not turned on), 'no_access'
+ * (the functions' account lacks Private Logs Viewer) or 'error'. Never throws. */
+async function downloadsWho(start, end) {
+  try {
+    const entries = [];
+    let pageToken, cut = false;
+    for (let page = 0; ; page++) {
+      if (page === WHO_PAGES) { cut = true; break; }
+      const r = await fetch('https://logging.googleapis.com/v2/entries:list', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + await googleToken(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ resourceNames: ['projects/' + projectId()], filter: W.readFilter(projectId(), start, end), orderBy: 'timestamp asc', pageSize: 1000, pageToken })
+      });
+      if (r.status === 403) return { status: 'no_access' };
+      if (!r.ok) throw new Error('Cloud Logging: HTTP ' + r.status + ' ' + (await r.text()).slice(0, 200));
+      const body = await r.json();
+      // Keep only what's used, so a busy hour doesn't fill the function's memory.
+      for (const e of body.entries || []) {
+        const pp = e.protoPayload || {};
+        entries.push({ protoPayload: { metadata: pp.metadata, authenticationInfo: pp.authenticationInfo, requestMetadata: { callerIp: pp.requestMetadata && pp.requestMetadata.callerIp } } });
+      }
+      pageToken = body.nextPageToken;
+      if (!pageToken) break;
+    }
+    if (!entries.length) return { status: 'none' };
+    const pn = await projectNumber();
+    const routine = [pn && pn + '-compute@developer.gserviceaccount.com', 'firebase-adminsdk-fbsvc@' + projectId() + '.iam.gserviceaccount.com'].filter(Boolean);
+    const who = W.downloadsByPerson(entries, routine);
+    // Sign-in tokens carry an email for staff; for anyone with only an account id, look the email up.
+    await Promise.all(who.people.filter((p) => p.kind === 'user' && p.uid && p.who === p.uid).map(async (p) => {
+      try { const u = await admin.auth().getUser(p.uid); if (u.email || u.phoneNumber) p.who = u.email || u.phoneNumber; } catch (e) { p.who = p.uid + ' (no account now)'; }
+    }));
+    return Object.assign({ status: 'ok', cut }, who);
+  } catch (e) {
+    logger.warn('Who downloaded: could not read the log', { message: e.message });
+    return { status: 'error', error: L.clip(e.message, 200) };
+  }
+}
+
 // Every hour: how much was downloaded from the database in the last full hour (Cloud Monitoring,
 // firebasedatabase.googleapis.com/network/sent_bytes_count), compared with the hours before
 // (security_log/usage, kept 8 days). The functions' service account needs Monitoring Viewer (README).
@@ -724,8 +766,17 @@ exports.auditUsageCheck = onSchedule({ schedule: 'every 60 minutes', region: REG
   const spike = (await log('usage_alerted/' + key).once('value')).exists() ? null : W.usageSpike(bytes, Object.values(past));
   const old = Object.keys(past).filter((k) => Number(k) < start - 8 * W.DAY);
   const oldBackups = Object.keys((await log('backup_bytes').orderByKey().endAt(String(start - 8 * W.DAY)).once('value')).val() || {});
+  // Who downloaded what in that hour, kept for 8 days like the totals, and put on the alert.
+  const who = await downloadsWho(start, end);
+  const oldWho = Object.keys((await log('usage_who').orderByKey().endAt(String(start - 8 * W.DAY)).once('value')).val() || {});
+  if (spike) {
+    spike.downloads = Object.assign({ from: start, to: end }, who);
+    spike.detail += W.downloadsSentence(who);
+  }
   await Promise.all([
     usage.child(key).set(bytes),
+    log('usage_who/' + key).set(Object.assign({ at }, who)),
+    oldWho.length ? log('usage_who').update(Object.fromEntries(oldWho.map((k) => [k, null]))) : null,
     old.length ? usage.update(Object.fromEntries(old.map((k) => [k, null]))) : null,
     oldBackups.length ? log('backup_bytes').update(Object.fromEntries(oldBackups.map((k) => [k, null]))) : null,
     spike ? raise(spike, 'usage', at) : null,
