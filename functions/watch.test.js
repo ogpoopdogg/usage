@@ -226,3 +226,13 @@ test('the read log filter asks for database reads in the hour', () => {
   assert.match(f, /RealtimeDatabase\.Read" OR "google\.firebase\.database\.v1\.RealtimeDatabase\.Listen"/);
   assert.match(f, /timestamp>="2026-12-31T01:00:00\.000Z" AND timestamp<"2026-12-31T02:00:00\.000Z"/);
 });
+
+test('who downloaded what: the shape seen in the live log on 2026-12-31', () => {
+  const tp = 'audit-third-party-auth@firebasedatabase-usc1-prod.iam.gserviceaccount.com';
+  const withToken = { protoPayload: { authenticationInfo: { principalEmail: tp, thirdPartyPrincipal: { payload: { email: 'pat@ec.com', user_id: 'u1', firebase: {} } } },
+    requestMetadata: { callerIp: '1.2.3.4' }, metadata: { path: 'timeclock/employees/x@ec,com/email', estimatedPayloadSizeBytes: '16' } } };
+  const noToken = { protoPayload: { authenticationInfo: { principalEmail: tp }, requestMetadata: { callerIp: '5.6.7.8' }, metadata: { path: 'requests', estimatedPayloadSizeBytes: '10' } } };
+  const w = W.downloadsByPerson([withToken, noToken], []);
+  assert.deepEqual(w.people.map((p) => [p.who, p.kind]), [['pat@ec.com', 'user'], ['5.6.7.8', 'user']]);
+  assert.equal(w.people[0].paths[0].path, '/timeclock/employees/x@ec,com/email');
+});
