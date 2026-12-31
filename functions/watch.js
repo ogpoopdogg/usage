@@ -277,6 +277,9 @@ function readerOf(entry, routine) {
   }
   if (a.principalEmail) {
     const email = String(a.principalEmail).toLowerCase();
+    // Google files app users' reads under its own account (audit-third-party-auth@...) with the
+    // sign-in token beside it; without a readable token, still call it an app user, not our server.
+    if (/^audit-third-party-auth@/.test(email)) return { key: 'ip:' + (ip || 'unknown'), kind: 'user', uid: '', email: '', ip };
     const server = (routine || []).includes(email) || /\.gserviceaccount\.com$/.test(email);
     return { key: 'g:' + email, kind: server ? 'server' : 'google', uid: '', email, ip };
   }
