@@ -8,6 +8,7 @@
      hasn't used before.
    - shiftAlerts: time clock punches changed after the fact, or deleted.
    - usageSpike: an hour where far more data was downloaded from the database than usual.
+   - downloadsByPerson: who downloaded what in an hour, from Google's database read log.
    - cloudLogAlert: Google Cloud changes worth knowing about (who can get in, keys, functions).
    - budgetAlert: the monthly spending budget crossing one of its steps.
    - githubAlert: GitHub changes worth knowing about (new collaborators, keys, repo made public).
@@ -228,6 +229,103 @@ function usageSpike(bytes, history) {
   return null;
 }
 
+// ---------------------------------------------------------------- who downloaded what
+
+/* Google's Data Access audit log for the database (turned on in IAM & Admin → Audit Logs →
+   "Firebase Realtime Database API" → Data Read) has one entry per read and per new listener, with
+   the path (protoPayload.metadata.path) and an estimate of the bytes sent back
+   (protoPayload.metadata.estimatedPayloadSizeBytes). Who asked is in authenticationInfo: a
+   signed-in app user's sign-in token (thirdPartyPrincipal), or a Google account for servers and the
+   console. Updates sent later to a screen that is already open are not separate entries, so the
+   log's total can be lower than what Cloud Monitoring measured. */
+const READ_METHODS = ['google.firebase.database.v1.RealtimeDatabase.Read', 'google.firebase.database.v1.RealtimeDatabase.Listen'];
+const WHO_PEOPLE = 10;            // people kept per hour
+const WHO_PATHS = 8;              // places kept per person
+
+/** The Cloud Logging filter for the database reads between start and end (ms). */
+function readFilter(project, start, end) {
+  return 'logName="projects/' + project + '/logs/cloudaudit.googleapis.com%2Fdata_access"' +
+    ' AND protoPayload.serviceName="firebasedatabase.googleapis.com"' +
+    ' AND protoPayload.methodName=(' + READ_METHODS.map((m) => '"' + m + '"').join(' OR ') + ')' +
+    ' AND timestamp>="' + new Date(start).toISOString() + '" AND timestamp<"' + new Date(end).toISOString() + '"';
+}
+
+/** The sign-in token's claims somewhere inside thirdPartyPrincipal. Google documents that the token
+ * is there (header and payload) but not its exact shape for this database, so look a few levels down. */
+function tokenClaims(o, depth) {
+  if (!o || typeof o !== 'object' || depth > 4) return null;
+  if (typeof o.user_id === 'string' || typeof o.sub === 'string' || (typeof o.email === 'string' && o.firebase)) return o;
+  for (const v of Object.values(o)) {
+    const found = tokenClaims(v, (depth || 0) + 1);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** Who made one read. kind: 'user' (signed in to an app), 'server' (our own functions and the
+ * backup, routine: their Google accounts), 'google' (another Google account, e.g. someone in the
+ * Firebase console), or 'anon' (not signed in). */
+function readerOf(entry, routine) {
+  const p = (entry && entry.protoPayload) || {};
+  const a = p.authenticationInfo || {};
+  const ip = (p.requestMetadata && p.requestMetadata.callerIp) || '';
+  const claims = tokenClaims(a.thirdPartyPrincipal, 0);
+  if (claims) {
+    const uid = String(claims.user_id || claims.sub || '');
+    const email = typeof claims.email === 'string' ? claims.email.toLowerCase() : '';
+    return { key: 'u:' + (uid || email), kind: 'user', uid, email, ip };
+  }
+  if (a.principalEmail) {
+    const email = String(a.principalEmail).toLowerCase();
+    const server = (routine || []).includes(email) || /\.gserviceaccount\.com$/.test(email);
+    return { key: 'g:' + email, kind: server ? 'server' : 'google', uid: '', email, ip };
+  }
+  return { key: 'ip:' + (ip || 'unknown'), kind: 'anon', uid: '', email: '', ip };
+}
+
+/** Totals by person, and for each person by place in the database. entries: Cloud Logging entries
+ * from readFilter. Returns { bytes, reads, people: [{ who, kind, uid, ips, bytes, reads, paths:
+ * [{ path, bytes, reads }], morePaths }], morePeople }, biggest first. */
+function downloadsByPerson(entries, routine) {
+  const people = new Map();
+  let bytes = 0, reads = 0;
+  for (const e of entries || []) {
+    const md = (e && e.protoPayload && e.protoPayload.metadata) || {};
+    const b = Number(md.estimatedPayloadSizeBytes) || 0;
+    const path = '/' + String(md.path || '').replace(/^\/+/, '');
+    const r = readerOf(e, routine);
+    let p = people.get(r.key);
+    if (!p) people.set(r.key, p = { who: r.email || r.uid || r.ip || 'unknown', kind: r.kind, uid: r.uid, ips: new Map(), bytes: 0, reads: 0, paths: new Map() });
+    if (!p.uid && r.uid) p.uid = r.uid;
+    if (r.ip) p.ips.set(r.ip, (p.ips.get(r.ip) || 0) + 1);
+    const q = p.paths.get(path) || { path, bytes: 0, reads: 0 };
+    q.bytes += b; q.reads += 1;
+    p.paths.set(path, q);
+    p.bytes += b; p.reads += 1;
+    bytes += b; reads += 1;
+  }
+  const big = (x, y) => y.bytes - x.bytes || y.reads - x.reads;
+  const list = [...people.values()].sort(big);
+  return {
+    bytes, reads,
+    people: list.slice(0, WHO_PEOPLE).map((p) => {
+      const paths = [...p.paths.values()].sort(big);
+      return { who: p.who, kind: p.kind, uid: p.uid || null, bytes: p.bytes, reads: p.reads,
+        ips: [...p.ips.entries()].sort((x, y) => y[1] - x[1]).slice(0, 3).map((x) => x[0]),
+        paths: paths.slice(0, WHO_PATHS), morePaths: Math.max(0, paths.length - WHO_PATHS) };
+    }),
+    morePeople: Math.max(0, list.length - WHO_PEOPLE)
+  };
+}
+
+/** One sentence for the alert text (which notifications show): the biggest downloaders. */
+function downloadsSentence(who) {
+  if (!who || !who.people || !who.people.length) return '';
+  const mb = (n) => n < 1e5 ? Math.max(1, Math.round(n / 1e3)) + ' KB' : (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + ' MB';
+  const top = who.people.slice(0, 2).map((p) => p.who + ' ' + mb(p.bytes) + (p.paths[0] ? ' (most from ' + p.paths[0].path + ')' : ''));
+  return ' Biggest: ' + top.join('; ') + '.';
+}
+
 // ---------------------------------------------------------------- Google Cloud changes
 
 /* Admin Activity audit log entries (sent by a log sink, see the README), by method name. The filter
@@ -403,5 +501,5 @@ function heartbeatProblems(last, now) {
 
 module.exports = {
   HOUR, DAY, suspiciousValues, parseRules, rulesDiff, rulesLoosened, localHour, networkOf, signInOddities,
-  shiftAlerts, usageSpike, cloudLogAlert, CANARY_TOPIC, isCanary, signInLogFailure, budgetAlert, githubAlert, EXPECTED, heartbeatProblems
+  shiftAlerts, usageSpike, readFilter, readerOf, downloadsByPerson, downloadsSentence, cloudLogAlert, CANARY_TOPIC, isCanary, signInLogFailure, budgetAlert, githubAlert, EXPECTED, heartbeatProblems
 };

@@ -246,7 +246,7 @@
     function visibleAlerts() { return data.alerts.filter(a => !AT.isHidden(a, data.notify)); }
 
     function alertText(a) {
-        return [a.level, a.title, a.detail, AT.TYPES[AT.typeOf(a)].label, whenOf(a), a.src, data.acks[a.id] ? 'seen' : 'new'];
+        return [a.level, a.title, a.detail, AT.TYPES[AT.typeOf(a)].label, whenOf(a), a.src, data.acks[a.id] ? 'seen' : 'new'].concat(a.downloads && a.downloads.people ? a.downloads.people.map(p => p.who) : []);
     }
     function renderAlerts() {
         const showSeen = $('sec-show-seen').checked;
@@ -302,8 +302,32 @@
                 '<small>' + esc(whenOf(a)) + ' · ' + esc(label) + (AT.wantsPush(a, data.notify) ? '' : ' · no notification') + '</small></div>' +
                 (data.acks[a.id] ? '<span class="seen-mark">Seen</span>'
                     : '<button class="btn-ghost small" type="button" data-ack="' + esc(a.id) + '">Seen</button>') +
-            '</div>' + kindRow(a, t, label) +
+            '</div>' + downloadsBlock(a) + kindRow(a, t, label) +
         '</div>';
+    }
+
+    // On a download alert: who downloaded what in that hour, from Google's database read log
+    // (functions/watch.js downloadsByPerson). Alerts from before 2026-12-31 don't have it.
+    function downloadsBlock(a) {
+        if (AT.typeOf(a) !== 'download_spike') return '';
+        const d = a.downloads;
+        const mb = n => n < 1e5 ? Math.max(1, Math.round(n / 1e3)) + ' KB' : (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + ' MB';
+        const head = '<div class="dl-who"><div class="dl-h">Who downloaded it' + (d && d.from ? ' (' + esc(new Date(d.from).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) + ' to ' + new Date(d.to).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })) + ')' : '') + '</div>';
+        if (!d) return head + '<div class="dl-note">This alert came before the app could tell who downloaded what.</div></div>';
+        if (d.status === 'none') return head + '<div class="dl-note">Google\'s read log had nothing for this hour. The "Data Read" audit log for the Realtime Database is probably not turned on (see the README, "Who downloaded what").</div></div>';
+        if (d.status === 'no_access') return head + '<div class="dl-note">The watcher isn\'t allowed to read Google\'s read log yet. It needs the "Private Logs Viewer" role (see the README, "Who downloaded what").</div></div>';
+        if (d.status !== 'ok') return head + '<div class="dl-note">Could not read Google\'s read log: ' + esc(d.error || 'unknown error') + '</div></div>';
+        const kind = { user: '', server: 'our own server jobs (backup, watchers)', google: 'Google account (console or a script)', anon: 'not signed in' };
+        const people = (d.people || []).map(p =>
+            '<li><strong>' + esc(p.who) + '</strong> ' + esc(mb(p.bytes || 0)) + ' in ' + fmt(p.reads || 0) + ' read' + (p.reads === 1 ? '' : 's') +
+            (kind[p.kind] ? ' · ' + esc(kind[p.kind]) : '') + (p.ips && p.ips.length ? ' · IP ' + esc(p.ips.join(', ')) : '') +
+            '<ul>' + (p.paths || []).map(q => '<li><code>' + esc(q.path) + '</code> ' + esc(mb(q.bytes || 0)) + ' (' + fmt(q.reads || 0) + ')</li>').join('') +
+            (p.morePaths ? '<li>and ' + fmt(p.morePaths) + ' more places</li>' : '') + '</ul></li>').join('');
+        return head + '<ol class="dl-list">' + people + '</ol>' +
+            '<div class="dl-note">Google\'s log counted ' + esc(mb(d.bytes || 0)) + ' in ' + fmt(d.reads || 0) + ' reads' +
+            (d.morePeople ? ', plus ' + fmt(d.morePeople) + ' more people not listed' : '') +
+            (d.cut ? '. Only the first 15,000 reads of the hour were counted' : '') +
+            '. Updates sent to screens that were already open aren\'t in that log, so it can be less than the alert\'s total.</div></div>';
     }
 
     // The topic folders of the alert list. A kind not listed goes in "Watchers and other"; every PlutoScan kind goes in PlutoScan.

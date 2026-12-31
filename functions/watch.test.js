@@ -179,3 +179,50 @@ test('the heartbeat names watchers that stopped', () => {
   assert.deepEqual(got.map((p) => p.name).sort(), ['auditRulesCheck', 'cloudFeed']);
   assert.match(got.find((p) => p.name === 'cloudFeed').what, /log sink/);
 });
+
+test('who downloaded what: grouped by person and place, biggest first', () => {
+  const read = (auth, path, bytes, ip) => ({ protoPayload: { authenticationInfo: auth, requestMetadata: { callerIp: ip },
+    metadata: { path, estimatedPayloadSizeBytes: String(bytes) } } });
+  const staff = (email, uid) => ({ thirdPartyPrincipal: { '@type': 'x', header: { alg: 'RS256' }, payload: { user_id: uid, email, firebase: { sign_in_provider: 'password' } } } });
+  const entries = [
+    read(staff('Pat@ec.com', 'u1'), '/timeclock/employees', 4e6, '1.2.3.4'),
+    read(staff('pat@ec.com', 'u1'), 'timeclock/employees', 3e6, '1.2.3.4'),
+    read(staff('pat@ec.com', 'u1'), '/requests', 1e6, '5.6.7.8'),
+    read(staff(undefined, 'u2'), '/dispatch', 2e6, '9.9.9.9'),
+    read({ principalEmail: '123-compute@developer.gserviceaccount.com' }, '/', 11e6),
+    read({ principalEmail: 'someone@gmail.com' }, '/staff', 500),
+    read({}, '/public', 100, '8.8.8.8')
+  ];
+  const w = W.downloadsByPerson(entries, ['123-compute@developer.gserviceaccount.com']);
+  assert.equal(w.reads, 7);
+  assert.equal(w.bytes, 4e6 + 3e6 + 1e6 + 2e6 + 11e6 + 500 + 100);
+  assert.deepEqual(w.people.map((p) => [p.who, p.kind, p.bytes]), [
+    ['123-compute@developer.gserviceaccount.com', 'server', 11e6], ['pat@ec.com', 'user', 8e6],
+    ['u2', 'user', 2e6], ['someone@gmail.com', 'google', 500], ['8.8.8.8', 'anon', 100]]);
+  const k = w.people[1];
+  assert.equal(k.uid, 'u1');
+  assert.deepEqual(k.paths, [{ path: '/timeclock/employees', bytes: 7e6, reads: 2 }, { path: '/requests', bytes: 1e6, reads: 1 }]);
+  assert.deepEqual(k.ips, ['1.2.3.4', '5.6.7.8']);
+  assert.match(W.downloadsSentence(w), /Biggest: 123-compute\S+ 11 MB \(most from \/\); pat@ec\.com 8\.0 MB \(most from \/timeclock\/employees\)\./);
+  assert.equal(W.downloadsSentence({ people: [] }), '');
+});
+
+test('who downloaded what: only the top people and places are kept', () => {
+  const entries = [];
+  for (let i = 0; i < 14; i++) for (let j = 0; j < 12; j++) {
+    entries.push({ protoPayload: { authenticationInfo: { thirdPartyPrincipal: { payload: { sub: 'u' + i } } }, metadata: { path: '/p' + j, estimatedPayloadSizeBytes: 100 + i } } });
+  }
+  const w = W.downloadsByPerson(entries, []);
+  assert.equal(w.people.length, 10);
+  assert.equal(w.morePeople, 4);
+  assert.equal(w.people[0].who, 'u13');
+  assert.equal(w.people[0].paths.length, 8);
+  assert.equal(w.people[0].morePaths, 4);
+});
+
+test('the read log filter asks for database reads in the hour', () => {
+  const f = W.readFilter('proj', Date.UTC(2026, 11, 31, 1), Date.UTC(2026, 11, 31, 2));
+  assert.match(f, /logName="projects\/proj\/logs\/cloudaudit\.googleapis\.com%2Fdata_access"/);
+  assert.match(f, /RealtimeDatabase\.Read" OR "google\.firebase\.database\.v1\.RealtimeDatabase\.Listen"/);
+  assert.match(f, /timestamp>="2026-12-31T01:00:00\.000Z" AND timestamp<"2026-12-31T02:00:00\.000Z"/);
+});
